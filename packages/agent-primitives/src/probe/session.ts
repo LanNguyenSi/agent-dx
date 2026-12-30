@@ -238,7 +238,12 @@ export type ProbeStatus =
  * `baseline_failed`) or from a mutant's own run (`step.ts`'s
  * `runMutantAttempt`, which restores the target itself before returning
  * -- that path does not consult this table, the same as every other
- * mutant-phase reason the paragraph above already covers). */
+ * mutant-phase reason the paragraph above already covers).
+ *
+ * `"log_cap"` is a baseline-phase refusal: the baseline's `--pre` or test
+ * command passed the log limit and was cut there. A mutant run or the
+ * final `--pre` rebuild that is cut reports the same string, outside this
+ * table. */
 export type RefusalReason =
   | "worktree_allow_outside_unsupported"
   | "test_command_escapes_isolation"
@@ -260,7 +265,8 @@ export type RefusalReason =
   | "no_tests_executed"
   | "zero_tests_ambiguous"
   | "baseline_evidence_not_matched"
-  | "pycache_isolation_failed";
+  | "pycache_isolation_failed"
+  | "log_cap";
 
 /**
  * The single source of truth for which fields a single-mutant `probe()`
@@ -319,6 +325,7 @@ export const REFUSAL_RESULT_SHAPE: Record<
   zero_tests_ambiguous: { mutant: true, mutationProbe: true },
   baseline_evidence_not_matched: { mutant: true, mutationProbe: true },
   pycache_isolation_failed: { mutant: true, mutationProbe: true },
+  log_cap: { mutant: true, mutationProbe: true },
 };
 
 /** Restores `session` and verifies the restore by hash. A restore whose
@@ -685,9 +692,10 @@ export function startRunArgvTracked<T>(started: Promise<T>): TrackedRun<T> {
 }
 
 /** Runs `--pre` (if given) then the test command, both against `env`.
- * A non-zero `--pre` exit short-circuits before the test ever runs, so
- * the caller can classify it as `pre_failed` instead of quietly letting
- * a stale build (or any other `--pre` failure) produce a false verdict.
+ * A `--pre` that exited non-zero, or was cut at the log limit (whatever
+ * its exit code), short-circuits before the test ever runs, so the caller
+ * can classify it (`pre_failed`, `log_cap`) instead of quietly letting a
+ * stale build (or any other `--pre` failure) produce a false verdict.
  *
  * `pyCacheIsolation`, when true, gives THIS ONE invocation (this call
  * alone, never shared with any other call to this function) its own
@@ -715,6 +723,8 @@ export async function runPreThenTest(
     cwd: string;
     logDir: string;
     timeoutMs?: number;
+    /** The limit on each command's own log (`ExecOptions.maxLogMiB`). */
+    maxLogMiB: number;
     signal?: AbortSignal;
     /** The environment this run's `--pre`/`-t` executes against
      * (`callerCommandEnv()` plus every `--env` override): declared
@@ -746,7 +756,7 @@ export async function runPreThenTest(
     if (opts.preCommand) {
       const started = startExecTracked(opts.preCommand, runEnv);
       const pre = await track(started.result, started.closed);
-      if (pre.exitCode !== 0) return { ok: false, pre };
+      if (pre.exitCode !== 0 || pre.logCapped) return { ok: false, pre };
     }
     const started = startExecTracked(opts.testCommand, runEnv);
     const test = await track(started.result, started.closed);
@@ -768,6 +778,7 @@ export interface FinalRebuildRuntime {
     cwd: string;
     logDir: string;
     timeoutMs?: number;
+    maxLogMiB: number;
     signal: AbortSignal;
     env?: NodeJS.ProcessEnv;
   };
@@ -824,11 +835,14 @@ export interface FinalRebuildRuntime {
  * `--pre` actually ran (success or failure alike), so a caller can fold
  * this run's own log into the envelope's other reported log paths
  * instead of leaving it named only inside the `warnings` sentence above.
+ * `logCapped: true` beside it says this `--pre` was cut at the log limit
+ * (and not aborted): the caller must then report the whole run as
+ * `inconclusive`/`log_cap`.
  */
 export async function runFinalRebuild(
   rt: FinalRebuildRuntime,
   warnings: string[],
-): Promise<{ logPath?: string }> {
+): Promise<{ logPath?: string; logCapped?: boolean }> {
   if (rt.effectiveIsolation !== "inplace" || rt.preCommand === undefined) {
     return {};
   }
@@ -860,7 +874,7 @@ export async function runFinalRebuild(
   try {
     const started = startExecTracked(rt.preCommand, execEnv);
     const result = await rt.track(started.result, started.closed);
-    if (result.exitCode === 0) {
+    if (result.exitCode === 0 && !result.logCapped) {
       // What was actually observed is only that this re-run exited 0, not
       // that its output now matches the restored source: a `--pre` that
       // no-ops against a cache (nothing to rebuild, or a build system that
@@ -874,16 +888,21 @@ export async function runFinalRebuild(
     }
     const cause = result.aborted
       ? "was aborted"
-      : result.timedOut
-        ? "timed out"
-        : result.exitCode === null
-          ? "was terminated by a signal"
-          : `exited ${String(result.exitCode)}`;
+      : result.logCapped
+        ? `passed ${logLimitPhrase(rt.execEnv.maxLogMiB)}`
+        : result.timedOut
+          ? "timed out"
+          : result.exitCode === null
+            ? "was terminated by a signal"
+            : `exited ${String(result.exitCode)}`;
     warnings.push(
       `--pre was re-run after the last mutant was restored but ${cause}; ` +
         `the working tree's build output may still be stale, see ${result.logPath}`,
     );
-    return { logPath: result.logPath };
+    return {
+      logPath: result.logPath,
+      logCapped: result.logCapped === true && !result.aborted,
+    };
   } finally {
     isolation?.cleanup();
   }
@@ -976,7 +995,7 @@ export async function finalRebuildOrWarn(
   rt: FinalRebuildRuntime | undefined,
   warnings: string[],
   gate: { restoreConfirmed: boolean; mutantApplied: boolean },
-): Promise<{ logPath?: string }> {
+): Promise<{ logPath?: string; logCapped?: boolean }> {
   if (rt === undefined || !gate.restoreConfirmed || !gate.mutantApplied) {
     return {};
   }
@@ -988,6 +1007,11 @@ export async function finalRebuildOrWarn(
     return {};
   }
   return runFinalRebuild(rt, warnings);
+}
+
+/** How a warning names the log limit a run was cut at. */
+export function logLimitPhrase(maxLogMiB: number): string {
+  return `the log limit of ${String(maxLogMiB)} MiB (--max-log-mib)`;
 }
 
 /** Registers a started run (and when its stdio truly closes) as the
@@ -1261,6 +1285,7 @@ export interface MutantRuntime {
     cwd: string;
     logDir: string;
     timeoutMs?: number;
+    maxLogMiB: number;
     signal: AbortSignal;
     /** `callerCommandEnv()` (`git-env.ts`) plus every `--env` override,
      * which wins; `setup.ts` always sets it. */

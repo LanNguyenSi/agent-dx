@@ -34,6 +34,7 @@ import { detectKnownZeroTestsEvidence } from "./zero-tests.js";
 import {
   createRunController,
   deferToHandlerIfActive,
+  logLimitPhrase,
   noteIncompleteOutput,
   openTarget,
   prepareWorktreeSession,
@@ -374,6 +375,8 @@ export interface RunSetupInput {
     namedBy?: string;
   }[];
   timeoutMs?: number;
+  /** The limit on each `--pre`/`-t` log, the default already applied. */
+  maxLogMiB: number;
   gitApplyTimeoutMs: number;
   testCommand: string;
   /** How the `-i worktree` escape refusal names `testCommand`: a plan
@@ -1012,6 +1015,7 @@ export async function openRunSetup(
       cwd: wtSession !== undefined ? wtSession.mappedCwd : cwd,
       logDir,
       timeoutMs: input.timeoutMs,
+      maxLogMiB: input.maxLogMiB,
       signal: controller.execController.signal,
       // The one place that builds the environment of `--pre` and `-t`;
       // `--env` comes last, so it wins.
@@ -1314,16 +1318,19 @@ export async function runBaselineGate(
     // -- this package's `--timeout`, and a kill from outside it -- and
     // are named apart, since `--pre` has no `timedOut` field of its own
     // in the envelope for a reader to tell them apart by.
+    const preCapped = baselineRun.pre.logCapped;
     const preMessage = preAborted
       ? `--pre was aborted during the baseline run; see ${baselineRun.pre.logPath}`
-      : baselineRun.pre.exitCode === null
-        ? baselineRun.pre.timedOut
-          ? `--pre timed out during the baseline run, no exit code was reported; see ${baselineRun.pre.logPath}`
-          : `--pre was terminated by a signal during the baseline run, no exit code was reported; see ${baselineRun.pre.logPath}`
-        : `--pre exited ${baselineRun.pre.exitCode} during the baseline run; see ${baselineRun.pre.logPath}`;
+      : preCapped
+        ? `--pre passed ${logLimitPhrase(rt.execEnv.maxLogMiB)} during the baseline run and was cut; see ${baselineRun.pre.logPath}`
+        : baselineRun.pre.exitCode === null
+          ? baselineRun.pre.timedOut
+            ? `--pre timed out during the baseline run, no exit code was reported; see ${baselineRun.pre.logPath}`
+            : `--pre was terminated by a signal during the baseline run, no exit code was reported; see ${baselineRun.pre.logPath}`
+          : `--pre exited ${baselineRun.pre.exitCode} during the baseline run; see ${baselineRun.pre.logPath}`;
     return {
       ok: false,
-      reason: preAborted ? "aborted" : "pre_failed",
+      reason: preAborted ? "aborted" : preCapped ? "log_cap" : "pre_failed",
       message: preMessage,
       logPaths: [baselineRun.pre.logPath],
       started: true,
@@ -1341,6 +1348,24 @@ export async function runBaselineGate(
     stdoutTail: baselineTest.stdoutTail,
     stderrTail: baselineTest.stderrTail,
   };
+
+  // A baseline cut at the log limit, before anything reads a verdict out
+  // of its exit code or its output: it did not run to its own end, so it
+  // is neither a red baseline nor a green one.
+  if (!baselineTest.aborted && baselineTest.logCapped) {
+    await input.settleNonMutating("the baseline run cut at the log limit");
+    warnings.push(
+      `the baseline run passed ${logLimitPhrase(rt.execEnv.maxLogMiB)} and was cut; nothing about the suite was measured; see ${baselineTest.logPath}`,
+    );
+    return {
+      ok: false,
+      reason: "log_cap",
+      note: "the baseline run was cut at the log limit",
+      baseline,
+      logPaths: [],
+      started: true,
+    };
+  }
 
   // The 128 + N band, on the FAIL direction: a kill that lands on the
   // test process while its `sh -c` wrapper SURVIVES arrives as an

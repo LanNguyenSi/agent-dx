@@ -32,6 +32,7 @@ options (`-f`, `-C`, `-m`, `-l`, `--json`; see
 | `--expect <verdict>` | `fail` (the mutant should break the test) or `pass` | `fail` |
 | `--no-build-detect` | keep a failing mutant run's exit code as a kill instead of reading its output for a build failure (`build_failed`); for a test command that is itself a compiler or type check; a plan sets `build_detect: false` | off (detection on) |
 | `--timeout <seconds>` | bound for every `--pre` and `-t` invocation | none |
+| `--max-log-mib <n>` | limit on the log of each `--pre` and `-t` invocation, in MiB; see [The log limit](#the-log-limit---max-log-mib) | `1024` |
 | `--plan <path>` | JSON file with a list of mutants and their test command (the plan's, or each mutant's own), run against one baseline per distinct test command | none |
 | `--link <dirs>` | comma-separated extra directories to link into the `-i worktree` copy | none |
 | `--allow-outside` | allow `--file`/`--link` to resolve outside the containment root | off |
@@ -121,7 +122,9 @@ flowchart TD
 ```
 
 The baseline runs `--pre` and then the test command against the
-unmutated code. It is refused when `--pre` fails (`pre_failed`), when no
+unmutated code. It is refused when either passes the log limit (`log_cap`,
+see [The log limit](#the-log-limit---max-log-mib)), when `--pre` fails
+(`pre_failed`), when no
 test ran (`no_tests_executed`, `zero_tests_ambiguous`), when it fails
 (`baseline_failed`), when it rewrote the target
 (`target_changed_during_baseline`), or when `--require-baseline-evidence`
@@ -130,6 +133,7 @@ is given and does not match (`baseline_evidence_not_matched`).
 ```mermaid
 flowchart TD
   B["Baseline: --pre, then the test command"] -->|"--pre fails"| R6["pre_failed"]
+  B -->|"either passes the log limit"| R17["log_cap"]
   B --> Z{"Did any test run?"}
   Z -->|"no, or unreadable"| R7["no_tests_executed or<br/>zero_tests_ambiguous"]
   Z -->|yes| F{"Baseline passed?"}
@@ -160,6 +164,7 @@ flowchart TD
   MT --> RS{"Restore verified<br/>by hash?"}
   RS -->|no| R12["restore_failed"]
   RS -->|"yes, but --pre failed"| R13["pre_failed"]
+  RS -->|"yes, but --pre or the test<br/>passed the log limit"| R18["log_cap"]
   RS -->|yes| K{"Did the mutant run<br/>report an exit code?"}
   K -->|no| R14["timeout"]
   K -->|yes| Z{"Did any test run?<br/>(mutant output)"}
@@ -1911,7 +1916,8 @@ ran. `--timeout <seconds>` bounds every `--pre`/`-t` invocation (both
 the baseline and the mutant run); a run that hits it is killed and
 reported as `timedOut: true` on that run's own phase (`baseline` or
 `test`), so a killed baseline is distinguishable from one that genuinely
-failed. A run that reported no exit code for any other reason (something
+failed. A run that reported no exit code for any other reason than the
+timeout and [the log limit](#the-log-limit---max-log-mib) (something
 outside this probe killed it: a `kill` reaching the run's own
 process-group leader, an OOM killer picking that leader, a CI cancel) is
 treated the same way, with or without `--pass-regex`: the baseline
@@ -1955,6 +1961,45 @@ usage error rather than a silently dropped variable. Available under
 to the shared baseline and every mutant's own run, the same as the
 single form, since both go through the same setup code either way -- see
 `--plan`'s own section below for where its `env` echo lands.
+
+## The log limit (--max-log-mib)
+
+Each `--pre` and `-t` invocation writes its stdout and stderr, together,
+into one log file, and `--max-log-mib <n>` (a positive number of MiB,
+default `1024`, the same as `guard`'s) limits each of those files. What is
+counted is what is written to the log, the output decoded as UTF-8, so
+bytes that are not valid UTF-8 count up to three times. Output that would
+take a log past the limit is not written (the piece that would cross it is
+dropped whole, so a log can end short of the limit), nothing after it is
+written either, and the run's process group is killed with `SIGKILL`. A
+descendant that put itself in a process group of its own is out of reach;
+its output is not written.
+
+A run cut this way carries no verdict, whatever its exit code (the command
+can have exited `0` before the kill) and whatever `--pass-regex` would
+find in its output. The probe is `status: "inconclusive"`, `reason:
+"log_cap"`, exit `2`, and the file is restored:
+
+- a baseline `--pre` or test command refuses the run before any mutant is
+  applied;
+- a mutant `--pre` or test command leaves that mutant unmeasured;
+- the final `--pre` rebuild under `-i inplace` leaves the run without a
+  conclusion, after the mutant was measured: a single probe then also
+  reports `mutation_probe.result: "inconclusive"` with no `expectation`.
+
+A run that was stopped is `aborted`, ahead of `log_cap`; a run that passed
+the limit is `log_cap`, ahead of `timeout`. Under `--plan` a cut mutant is
+one `inconclusive`/`log_cap` row and the plan goes on; a cut baseline of
+the first test command refuses the plan with `log_cap`, a cut baseline of a
+further command leaves that command's mutants `not_run` with it, and a cut
+final rebuild makes the plan `inconclusive`/`log_cap` while each row keeps
+its own mutant run's verdict.
+
+Only the log is limited: files a command writes itself are not, and neither
+are the `--setup` and `--smoke` commands of `worktree create`. A library
+caller sets `maxLogMiB` on `probe()` or `probePlan()` (same default); the
+exported `execCommand` limits its log only when `maxLogMiB` is given, and
+reports a cut as `logCapped: true`.
 
 ## Zero-tests guard, --require-baseline-evidence and --pass-regex
 
@@ -3087,8 +3132,8 @@ exactly which `reason` is which).
 | `status` | string | always | `"killed"`, `"survived"`, `"inconclusive"`, `"usage_error"`, or `"baseline_failed"`. The last is the CLI envelope's own literal status for a failing baseline (the library's `probe()` itself still returns `status: "inconclusive"`, `reason: "baseline_failed"`; the CLI remaps it so a consumer does not also have to read `reason` to tell a failing baseline apart from every other inconclusive outcome). Same exit-code class either way (`cannot-conclude`, exit `2`), so a caller gating on the exit code alone sees no difference. `"killed"`/`"survived"` are always this mutant's actual, measured outcome (see the `--expect` paragraph above) -- under a non-default `--expect`, the exit code follows `mutation_probe.expectation` instead of this field's own word (`0` for `"met"`, `1` for `"violated"`), so a caller gating on the exit code alone still sees `--expect` honored even though `status` itself no longer flips. |
 | `reason` | string | whenever `status` is not a clean verdict | machine-readable cause, e.g. `"baseline_failed"`, `"pre_failed"`, `"restore_failed"`, `"aborted"`, `"target_changed_during_baseline"`, `"mutant_not_applicable"` |
 | `message` | string | top-level usage error only (see above) | the human-readable message commander (or this CLI's own pre-`probe()` check) produced; `reason` is still present alongside it, so a consumer can key off `reason` without also reading `message` |
-| `mutant` | `{ file, line, before, after, form, diff?, deleted? }` | once the mutant has been computed AND this refusal reports it | present for `killed`, `survived`, and every mutant-phase inconclusive reason (`apply_hash_mismatch`, mutant-phase `pre_failed`/`aborted`, `restore_failed`, `worktree_original_tree_modified`, `timeout`); for a refusal from before any mutant run (reported before or during the run's own setup), see the [refusal reason shape](#refusal-reason-shape) table below -- it is present for exactly eight of those reasons (`aborted`, `pre_failed`, `baseline_failed`, `target_changed_during_baseline`, `no_tests_executed`, `zero_tests_ambiguous`, `baseline_evidence_not_matched`, `pycache_isolation_failed`, all past the dry run that computes the one mutant this run would apply) and absent for every other one. `diff` only for a `-p/--patch` mutant whose change is not fully shown by `before`/`after` alone (see above). `deleted` (boolean) only for a `-p/--patch` mutant whose applied result deletes the target file outright (see the `-p, --patch` paragraph above); absent (never `false`) for every other mutant. A `mutation_probe.result` of `"not_run"` also reaches a `survived`-shaped mutant run whose classify step itself found zero-tests evidence (mutant-side, or the generic byte-identical fallback): there `mutant`/`mutation_probe` are present as usual for a mutant-phase outcome, `status`/`reason` are `"inconclusive"`/`"no_tests_executed"` in place of `"survived"` (or, for a phpunit mutant run whose own output reads `"ambiguous"` rather than a stated `"zero"`, `"inconclusive"`/`"zero_tests_ambiguous"`), and `mutation_probe.result` is forced to `"not_run"` even though the commands did run -- see the zero-tests paragraph above. A mutant run whose test command failed because the build broke (see "Mutants that do not compile" above) reports `status`/`reason` `"inconclusive"`/`"build_failed"` and `mutation_probe.result: "build_failed"` with `mutation_probe.reason: "build_failed"`, in place of `"killed"`. |
-| `mutation_probe` | `{ mutant, verified_applied_via, result, restored_verified, build_detection?, build_detection_detail?, reason?, expectation? }` | once the mutant has been computed | present for every reason `mutant` covers above (the same eight setup-phase refusals, plus every mutant-phase outcome): `result` is always a string once this object is present, so a consumer reading `mutation_probe.result` does not have to shape-sniff `status` first; `"not_run"` for the eight setup-phase refusals (`aborted`, `pre_failed`, `baseline_failed`, `target_changed_during_baseline`, `no_tests_executed`, `zero_tests_ambiguous`, `baseline_evidence_not_matched`, `pycache_isolation_failed`), `reason` naming which, and for the mutant-phase zero-tests override described just above. `expectation` (`"met"`/`"violated"`) is present only alongside a `result` of `"killed"` or `"survived"`: whether that actual outcome matched the `--expect` this mutant ran under (see the `--expect` paragraph above); absent for `"not_run"`/`"inconclusive"`/`"build_failed"`, which measured nothing to compare against an expectation. `build_detection` (`"ambiguous"`/`"skipped"`, with `build_detection_detail`) is present only on a `"killed"` result build-failure detection could not settle (see "Mutants that do not compile" above). ABSENT (both `result` and `expectation`) for every other setup-phase refusal (see the table below), none of which ever computed a mutant. See the mapping below for an implementer report. |
+| `mutant` | `{ file, line, before, after, form, diff?, deleted? }` | once the mutant has been computed AND this refusal reports it | present for `killed`, `survived`, and every mutant-phase inconclusive reason (`apply_hash_mismatch`, mutant-phase `pre_failed`/`aborted`, `restore_failed`, `worktree_original_tree_modified`, `timeout`, `log_cap`); for a refusal from before any mutant run (reported before or during the run's own setup), see the [refusal reason shape](#refusal-reason-shape) table below -- it is present for exactly nine of those reasons (`aborted`, `pre_failed`, `baseline_failed`, `target_changed_during_baseline`, `no_tests_executed`, `zero_tests_ambiguous`, `baseline_evidence_not_matched`, `pycache_isolation_failed`, `log_cap`, all past the dry run that computes the one mutant this run would apply) and absent for every other one. `diff` only for a `-p/--patch` mutant whose change is not fully shown by `before`/`after` alone (see above). `deleted` (boolean) only for a `-p/--patch` mutant whose applied result deletes the target file outright (see the `-p, --patch` paragraph above); absent (never `false`) for every other mutant. A `mutation_probe.result` of `"not_run"` also reaches a `survived`-shaped mutant run whose classify step itself found zero-tests evidence (mutant-side, or the generic byte-identical fallback): there `mutant`/`mutation_probe` are present as usual for a mutant-phase outcome, `status`/`reason` are `"inconclusive"`/`"no_tests_executed"` in place of `"survived"` (or, for a phpunit mutant run whose own output reads `"ambiguous"` rather than a stated `"zero"`, `"inconclusive"`/`"zero_tests_ambiguous"`), and `mutation_probe.result` is forced to `"not_run"` even though the commands did run -- see the zero-tests paragraph above. A mutant run whose test command failed because the build broke (see "Mutants that do not compile" above) reports `status`/`reason` `"inconclusive"`/`"build_failed"` and `mutation_probe.result: "build_failed"` with `mutation_probe.reason: "build_failed"`, in place of `"killed"`. |
+| `mutation_probe` | `{ mutant, verified_applied_via, result, restored_verified, build_detection?, build_detection_detail?, reason?, expectation? }` | once the mutant has been computed | present for every reason `mutant` covers above (the same nine setup-phase refusals, plus every mutant-phase outcome): `result` is always a string once this object is present, so a consumer reading `mutation_probe.result` does not have to shape-sniff `status` first; `"not_run"` for the nine setup-phase refusals (`aborted`, `pre_failed`, `baseline_failed`, `target_changed_during_baseline`, `no_tests_executed`, `zero_tests_ambiguous`, `baseline_evidence_not_matched`, `pycache_isolation_failed`, `log_cap`), `reason` naming which, and for the mutant-phase zero-tests override described just above. `expectation` (`"met"`/`"violated"`) is present only alongside a `result` of `"killed"` or `"survived"`: whether that actual outcome matched the `--expect` this mutant ran under (see the `--expect` paragraph above); absent for `"not_run"`/`"inconclusive"`/`"build_failed"`, which measured nothing to compare against an expectation. `build_detection` (`"ambiguous"`/`"skipped"`, with `build_detection_detail`) is present only on a `"killed"` result build-failure detection could not settle (see "Mutants that do not compile" above). ABSENT (both `result` and `expectation`) for every other setup-phase refusal (see the table below), none of which ever computed a mutant. See the mapping below for an implementer report. |
 | `baseline` | `{ exitCode, durationMs, logPath, timedOut }` | once the baseline has run | absent for `mutant_not_applicable` and any earlier refusal, and for the baseline-phase `pre_failed`/`aborted` (the baseline itself never ran: the `--pre` ahead of it did); `exitCode` is unchanged by `--pass-regex` -- it is always the baseline's real exit code, kept as data even once the regex, not this field, decides `status`/`reason` (see `--pass-regex` above) |
 | `test` | `{ command, exitCode, durationMs, timedOut, stdoutTail, stderrTail, logPath, env? }` | once the mutant run has happened | `env` only when at least one `--env NAME=VALUE` was given: the overrides this run applied, redacted (see `env` below); `exitCode` is likewise unchanged by `--pass-regex` -- the field that distinguishes a mutant run that crashed (no output on either stream) from a genuine test failure once the regex is what decides `killed`/`survived` |
 | `env` | `Record<string, string>` | whenever at least one `--env NAME=VALUE` was given | echoed once at the run level, independent of which phase actually ran: present on every status including `baseline_failed` and the other baseline-phase refusals, none of which reach a `test` phase to carry their own `test.env`. Both `env` and `test.env` redact a value whose NAME carries `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`/`CREDENTIALS`, or `KEY` as its own `_`-delimited segment (case-insensitive; the segment must sit at the start or end of the name, or between two underscores), replacing it with the literal string `"<redacted>"` and keeping the name visible: `API_TOKEN`, `TOKEN`, `MY_SECRET_VALUE` redact, but `TOKENIZER_MODEL` and `KEYBOARD` do not (the recognized word is a substring of a longer segment, not a segment of its own). Every other value is echoed verbatim (never the whole merged environment). This redaction covers only these two echoes (`env` and `test.env`); it does not, and cannot, redact a secret the test command itself prints -- that value appears verbatim wherever the command's own output does (`test.stdoutTail`/`test.stderrTail` above, and the exec log `test.logPath` links to), the same as it would running that command directly. Under `--plan`, this same `env` row appears on the plan's own top-level envelope (`plan`'s sibling, not inside it), applied to the shared baseline and every mutant's own run, echoed once the same way. |
@@ -3208,9 +3253,10 @@ above.
 | `no_tests_executed` | present | present | the baseline's own output shows a known test runner (vitest, node's built-in `--test`, phpunit, pytest, go) executed nothing, whatever its exit code -- for phpunit, this BASELINE-phase refusal fires only where the output itself STATES that (its own `No tests executed!` line, or a tally whose executed count derives to zero without depending on a version the output does not state); see the zero-tests paragraphs above. A phpunit MUTANT run whose own output is merely unreadable (the `"ambiguous"` shape, the row below) reports `zero_tests_ambiguous` instead, the same split the baseline phase already makes on the identical field: see the "An `exit()`/`die()` call mid-suite is read as an UNREADABLE result" paragraph above. |
 | `zero_tests_ambiguous` | present | present | phpunit only: the baseline's own output cannot be read for whether any test executed at all -- either its result report is missing altogether (a mid-suite `exit()`/`die()`, banner present but no `OK (`/marker/tally/progress counter/post-run `Time:` line), or it states no PHPUnit version banner and its tally carries a version-dependent count that decides the question with no version to read it against; see the zero-tests paragraphs above. This table covers the BASELINE-phase refusal only (`RefusalReason`, `REFUSAL_RESULT_SHAPE`); a MUTANT run whose own phpunit output reads the same way reports the identical `zero_tests_ambiguous` string as `mutation_probe.reason`, a plain string there rather than a `RefusalReason` (see the mutant-phase zero-tests paragraph below) |
 | `baseline_evidence_not_matched` | present | present | `--require-baseline-evidence <regex>` was given and did not match the baseline's own output |
+| `log_cap` | present | present | the baseline's `--pre` or test command passed the [log limit](#the-log-limit---max-log-mib) and was cut, so the baseline was never measured |
 | `pycache_isolation_failed` | present | present | this run has at least one Python (`.py`) target and creating its isolated `PYTHONPYCACHEPREFIX` directory failed (an unwritable or full log directory); see [non-js-test-runners.md](non-js-test-runners.md)'s "Python bytecode cache" entry |
 
-The eight `present` rows are exactly the refusals that fire past the dry
+The nine `present` rows are exactly the refusals that fire past the dry
 run: `openRunSetup` computes the one mutant this run would apply (the
 `beforeBaseline` hook) BEFORE the baseline runs, so every refusal from
 that point on already has it to report; every `absent` row above fires
@@ -3221,8 +3267,8 @@ can also be reported later, past the baseline, when the REAL apply (not
 the dry run) fails during the mutant phase itself -- there `mutant` and
 `mutation_probe` are unconditionally present, the same as every other
 mutant-phase outcome (`apply_hash_mismatch`, `restore_failed`,
-`worktree_original_tree_modified`, `timeout`, and the mutant phase's own
-`pre_failed`/`aborted`), because a real apply was already attempted
+`worktree_original_tree_modified`, `timeout`, `log_cap`, and the mutant
+phase's own `pre_failed`/`aborted`), because a real apply was already attempted
 against the real target by then; this table's `absent` row for each of
 those two names only the earlier, setup-phase site.
 

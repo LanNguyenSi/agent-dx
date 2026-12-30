@@ -1698,6 +1698,7 @@ describe("computeMutant: patch form multi-hunk diff excerpt", () => {
         execEnv: {
           cwd: root,
           logDir: makeTmpDir(),
+          maxLogMiB: 1024,
           signal: abortController.signal,
         },
         gitApplyTimeoutMs: DEFAULT_GIT_APPLY_TIMEOUT_MS,

@@ -20,6 +20,7 @@ import {
   installCrashHandlers,
   signalSettleBoundMs,
 } from "../src/probe/session.js";
+import { UsageError } from "../src/envelope.js";
 import { readMarkerFor, writeMarker } from "../src/lock.js";
 import { sha256File } from "../src/hash.js";
 import { stdioWatchBoundMs } from "../src/exec.js";
@@ -7913,5 +7914,263 @@ describe("probe(): the 128 + N band warning is pushed ahead of the --require-bas
         ),
       ).toBe(false);
     });
+  });
+});
+
+describe("probe(): a run cut at the log limit", () => {
+  /** 1024 bytes. */
+  const LIMIT_MIB = 1 / 1024;
+  /** Finite, so a missing cut costs a failed assertion, not the disk. */
+  const FLOOD = "head -c 4096 /dev/zero";
+  /** `command`, run only while the mutant is in the file. */
+  const mutated = (command: string): string =>
+    `if grep -q 'return false' fixture.js; then ${command}; fi`;
+  /** Outlives the timeout, and passes the limit only when told to end. */
+  const FLOOD_ON_TIMEOUT = `trap '${FLOOD}; sleep 30' TERM; while :; do sleep 0.1; done`;
+  const CUT_WARNING = /passed the log limit of 0\.0009765625 MiB/;
+  const SIGNAL_WARNING = /terminated by a signal/;
+
+  function expectCut(result: ProbeResult, repo: string): void {
+    expect(result.status).toBe("inconclusive");
+    expect(result.reason).toBe("log_cap");
+    expect(result.mutation_probe?.expectation).toBeUndefined();
+    expect(result.mutation_probe?.restored_verified).toBe(true);
+    expect(result.warnings.filter((w) => CUT_WARNING.test(w))).toHaveLength(1);
+    expect(result.warnings.some((w) => SIGNAL_WARNING.test(w))).toBe(false);
+    expect(fs.readFileSync(path.join(repo, "fixture.js"), "utf8")).toBe(
+      FIXTURE_JS,
+    );
+  }
+
+  it.each<{
+    run: string;
+    overrides: Partial<ProbeOptions>;
+    result: string;
+  }>([
+    {
+      run: "the baseline --pre",
+      overrides: { preCommand: FLOOD },
+      result: "not_run",
+    },
+    {
+      run: "the baseline",
+      overrides: { testCommand: FLOOD },
+      result: "not_run",
+    },
+    {
+      run: "the mutant --pre",
+      overrides: { preCommand: mutated(FLOOD) },
+      result: "inconclusive",
+    },
+    {
+      run: "a mutant run that would have survived",
+      overrides: { testCommand: mutated(FLOOD) },
+      result: "inconclusive",
+    },
+    {
+      run: "a mutant run that never ends by itself",
+      overrides: { testCommand: mutated(`${FLOOD}; sleep 30`) },
+      result: "inconclusive",
+    },
+    {
+      run: "a baseline whose timeout had fired already",
+      overrides: { testCommand: FLOOD_ON_TIMEOUT, timeoutMs: 1000 },
+      result: "not_run",
+    },
+    {
+      run: "a mutant run whose timeout had fired already",
+      overrides: {
+        testCommand: mutated(FLOOD_ON_TIMEOUT),
+        timeoutMs: 1000,
+      },
+      result: "inconclusive",
+    },
+  ])(
+    "$run over the limit is inconclusive/log_cap and the file is as before",
+    async ({ overrides, result: mutationResult }) => {
+      useLockDir();
+      const { repo } = initRepo();
+
+      const result = await probe(
+        baseOptions(repo, { maxLogMiB: LIMIT_MIB, ...overrides }),
+      );
+
+      expectCut(result, repo);
+      expect(result.mutation_probe?.result).toBe(mutationResult);
+    },
+    30_000,
+  );
+
+  /** A `--pre` that floods from its third run on: with one mutant, the
+   * final rebuild. */
+  function floodOnThirdRun(): string {
+    const counter = JSON.stringify(path.join(makeTmpDir(), "runs"));
+    return `echo x >> ${counter}; if [ $(wc -l < ${counter}) -ge 3 ]; then ${FLOOD}; fi`;
+  }
+
+  it("a final rebuild over the limit turns a killed mutant into inconclusive/log_cap", async () => {
+    useLockDir();
+    const { repo } = initRepo();
+
+    const result = await probe(
+      baseOptions(repo, {
+        maxLogMiB: LIMIT_MIB,
+        preCommand: floodOnThirdRun(),
+      }),
+    );
+
+    expectCut(result, repo);
+    expect(result.mutation_probe?.result).toBe("inconclusive");
+    // The mutant's own run is still reported as it went.
+    expect(result.test?.exitCode).toBe(1);
+    expect(result.warnings.some((w) => w.includes("exited 0"))).toBe(false);
+  }, 30_000);
+
+  it("a plan records the cut mutant as log_cap and goes on", async () => {
+    useLockDir();
+    const { repo } = initRepo();
+
+    const result = await probePlan({
+      mutants: ["  return false;", "  return true;"].map((replaceText) => ({
+        file: "fixture.js",
+        line: 2,
+        form: "replace" as const,
+        replaceText,
+      })),
+      testCommand: `${mutated(FLOOD)}; node fixture.test.js`,
+      isolation: "inplace",
+      expect: "fail",
+      maxLogMiB: LIMIT_MIB,
+      cwd: repo,
+      logDir: makeTmpDir(),
+    });
+
+    expect(result.results.map((r) => [r.status, r.reason])).toEqual([
+      ["inconclusive", "log_cap"],
+      ["killed", undefined],
+    ]);
+    expect(result.status).toBe("inconclusive");
+    expect(result.reason).toBe("mutant_inconclusive");
+  }, 30_000);
+
+  it("a plan whose final rebuild is over the limit does not conclude, and keeps its rows", async () => {
+    useLockDir();
+    const { repo } = initRepo();
+
+    const result = await probePlan({
+      mutants: [
+        {
+          file: "fixture.js",
+          line: 2,
+          form: "replace",
+          replaceText: "  return false;",
+        },
+      ],
+      testCommand: "node fixture.test.js",
+      preCommand: floodOnThirdRun(),
+      isolation: "inplace",
+      expect: "fail",
+      maxLogMiB: LIMIT_MIB,
+      cwd: repo,
+      logDir: makeTmpDir(),
+    });
+
+    expect(result.status).toBe("inconclusive");
+    expect(result.reason).toBe("log_cap");
+    expect(result.expectation).toBeUndefined();
+    expect(result.results.map((r) => r.status)).toEqual(["killed"]);
+  }, 30_000);
+
+  /** Runs `probe` with a `--pre`, the nth `execCommand` call reported as
+   * cut after the command had ended with exit 0 by itself. Calls: 1
+   * baseline --pre, 2 baseline, 3 mutant --pre, 4 mutant, 5 final
+   * rebuild. */
+  async function probeWithCutCall(
+    nth: number,
+    aborted: boolean,
+  ): Promise<ProbeResult> {
+    const actualExec =
+      await vi.importActual<typeof import("../src/exec.js")>("../src/exec.js");
+    const mockExec = vi.mocked(execCommand);
+    let callCount = 0;
+    mockExec.mockImplementation(
+      async (...args: Parameters<typeof execCommand>) => {
+        callCount += 1;
+        const result = await actualExec.execCommand(...args);
+        return callCount === nth
+          ? { ...result, exitCode: 0, logCapped: true, aborted }
+          : result;
+      },
+    );
+    try {
+      const { repo } = initRepo();
+      return await probe(baseOptions(repo, { preCommand: "true" }));
+    } finally {
+      mockExec.mockImplementation((...args: Parameters<typeof execCommand>) =>
+        actualExec.execCommand(...args),
+      );
+    }
+  }
+
+  it.each([
+    { run: "the baseline --pre", nth: 1 },
+    { run: "the baseline", nth: 2 },
+    { run: "the mutant --pre", nth: 3 },
+    { run: "the mutant run", nth: 4 },
+    { run: "the final rebuild", nth: 5 },
+  ])(
+    "$run cut after an exit 0 is log_cap, and aborted comes first",
+    async ({ nth }) => {
+      useLockDir();
+      const cut = await probeWithCutCall(nth, false);
+      expect(cut.status).toBe("inconclusive");
+      expect(cut.reason).toBe("log_cap");
+
+      useLockDir();
+      const stopped = await probeWithCutCall(nth, true);
+      // A stopped final rebuild leaves the mutant's verdict as it was.
+      expect([stopped.status, stopped.reason]).toEqual(
+        nth === 5 ? ["killed", undefined] : ["inconclusive", "aborted"],
+      );
+    },
+    30_000,
+  );
+
+  it.each([
+    { maxLogMiB: undefined, passed: 1024 },
+    { maxLogMiB: 7, passed: 7 },
+  ])(
+    "every --pre and test run is limited to $passed MiB when maxLogMiB is $maxLogMiB",
+    async ({ maxLogMiB, passed }) => {
+      useLockDir();
+      const { repo } = initRepo();
+      vi.mocked(execCommand).mockClear();
+
+      await probe(baseOptions(repo, { preCommand: "true", maxLogMiB }));
+
+      expect(
+        vi.mocked(execCommand).mock.calls.map(([, o]) => o.maxLogMiB),
+      ).toEqual([passed, passed, passed, passed, passed]);
+    },
+    30_000,
+  );
+
+  it("refuses a maxLogMiB that is not a positive number, for a probe and a plan", async () => {
+    const { repo } = initRepo();
+
+    await expect(
+      probe(baseOptions(repo, { maxLogMiB: Number.NaN })),
+    ).rejects.toThrow(UsageError);
+    await expect(
+      probePlan({
+        mutants: [],
+        testCommand: "true",
+        isolation: "inplace",
+        expect: "fail",
+        maxLogMiB: 0,
+        cwd: repo,
+        logDir: makeTmpDir(),
+      }),
+    ).rejects.toThrow(UsageError);
   });
 });

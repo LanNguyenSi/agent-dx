@@ -1,5 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { UsageError } from "../envelope.js";
+import { isLogLimitMiB } from "../exec.js";
+import { DEFAULT_MAX_LOG_MIB } from "../guard/index.js";
 import { sha256File } from "../hash.js";
 import { removeMarkerFor } from "../lock.js";
 import {
@@ -140,6 +143,11 @@ export interface ProbeOptions {
    * commands run unbounded and `git apply` keeps
    * `DEFAULT_GIT_APPLY_TIMEOUT_MS`. */
   timeoutMs?: number;
+  /** The limit on the log of each `--pre`/`-t` invocation, in MiB
+   * (`--max-log-mib`), a positive number; 1024 when omitted. A run whose
+   * output would pass it is cut there and the probe is
+   * `inconclusive`/`log_cap`. */
+  maxLogMiB?: number;
   links?: string[];
   allowOutside?: boolean;
   /** `--env NAME=VALUE` overrides (repeatable), applied to the baseline
@@ -1115,6 +1123,9 @@ async function runProbePipeline(
   // return statement (a refusal, a thrown error) -- exactly the paths
   // that build no envelope for a log path to join.
   let capturedLogPaths: string[] | undefined;
+  // The normal path's result, kept so `finally` can replace it when the
+  // final rebuild was cut at the log limit.
+  let completed: Omit<ProbeResult, "totalDurationMs"> | undefined;
   // Set by the `catch` below and read by `finally`'s emergency-restore
   // path, so its warning can name what actually triggered the restore
   // instead of just "an unexpected error".
@@ -1142,6 +1153,7 @@ async function runProbePipeline(
       allowOutside: opts.allowOutside ?? false,
       links,
       timeoutMs: opts.timeoutMs,
+      maxLogMiB: opts.maxLogMiB ?? DEFAULT_MAX_LOG_MIB,
       gitApplyTimeoutMs,
       testCommand: opts.testCommand,
       preCommand: opts.preCommand,
@@ -1285,7 +1297,7 @@ async function runProbePipeline(
     // and have it show up in the delivered result, since both point at
     // the same array instance.
     capturedLogPaths = outcome.logPaths;
-    return {
+    completed = {
       status: outcome.status,
       reason: outcome.reason,
       warnings,
@@ -1298,6 +1310,7 @@ async function runProbePipeline(
       isolation: isolationField,
       dryRunLogPaths: outcome.logPaths,
     };
+    return completed;
   } catch (err) {
     caughtError = err;
     throw err;
@@ -1408,11 +1421,14 @@ async function runProbePipeline(
     // reached, so it never gets here to warn (see docs/probe.md/SKILL
     // note on the two distinct reasons a rebuild is skipped).
     {
-      const { logPath: rebuildLogPath } = await finalRebuildOrWarn(
-        capturedRt,
-        warnings,
-        { restoreConfirmed, mutantApplied },
-      );
+      const { logPath: rebuildLogPath, logCapped: rebuildCapped } =
+        await finalRebuildOrWarn(capturedRt, warnings, {
+          restoreConfirmed,
+          mutantApplied,
+        });
+      if (rebuildCapped && completed !== undefined) {
+        emergencyResult = afterCappedRebuild(completed);
+      }
       // Folds this run's own log into the already-built envelope's
       // `dryRunLogPaths`, via the shared array reference `capturedLogPaths`
       // captured above: the object literal that names this array as
@@ -1437,6 +1453,40 @@ async function runProbePipeline(
   }
 }
 
+/** Refuses a library caller's `maxLogMiB` the CLI's own parser would
+ * refuse, before anything runs. */
+function requireLogLimit(value: number | undefined): void {
+  if (value !== undefined && !isLogLimitMiB(value)) {
+    throw new UsageError(
+      `probe: maxLogMiB must be a positive number of mebibytes (got ${String(value)})`,
+    );
+  }
+}
+
+/** The single probe's result when the final `--pre` rebuild was cut at
+ * the log limit: the run did not conclude, so neither its status nor its
+ * `mutation_probe` goes on reading `killed` or `survived`. */
+function afterCappedRebuild(
+  result: Omit<ProbeResult, "totalDurationMs">,
+): Omit<ProbeResult, "totalDurationMs"> {
+  const probe = result.mutation_probe;
+  return {
+    ...result,
+    status: "inconclusive",
+    reason: "log_cap",
+    ...(probe !== undefined
+      ? {
+          mutation_probe: {
+            mutant: probe.mutant,
+            verified_applied_via: probe.verified_applied_via,
+            result: "inconclusive",
+            restored_verified: probe.restored_verified,
+          },
+        }
+      : {}),
+  };
+}
+
 /**
  * Runs one mutation probe: mutate a line (or apply a patch), confirm the
  * unmutated test passes first (the baseline), run the test against the
@@ -1447,6 +1497,7 @@ async function runProbePipeline(
  * block's emergency-restore path) reports the same wall-clock total.
  */
 export async function probe(opts: ProbeOptions): Promise<ProbeResult> {
+  requireLogLimit(opts.maxLogMiB);
   const start = Date.now();
   let result: Omit<ProbeResult, "totalDurationMs">;
   try {
@@ -1493,6 +1544,8 @@ export interface ProbePlanOptions {
    * value. Absent means on. */
   buildDetect?: boolean;
   timeoutMs?: number;
+  /** Same meaning and default as `ProbeOptions.maxLogMiB`. */
+  maxLogMiB?: number;
   /** `--link`, relative to `cwd`: an operator's own values. */
   links?: string[];
   /** The plan file's own `link` entries, relative to the repository
@@ -2222,6 +2275,9 @@ async function runProbePlanPipeline(
   // rebuild has nothing to fix.
   let anyMutantApplied = false;
   let caughtError: unknown;
+  // The normal path's result, for the same purpose as the single probe's
+  // own `completed`.
+  let completed: ProbePlanResult | undefined;
 
   try {
     const setup = await openRunSetup({
@@ -2235,6 +2291,7 @@ async function runProbePlanPipeline(
       allowOutside: opts.allowOutside ?? false,
       links,
       timeoutMs: opts.timeoutMs,
+      maxLogMiB: opts.maxLogMiB ?? DEFAULT_MAX_LOG_MIB,
       gitApplyTimeoutMs,
       // The first group's command: a plan naming one test command runs
       // exactly the setup and baseline it always did. A command that
@@ -2629,7 +2686,7 @@ async function runProbePlanPipeline(
       status = "killed";
       expectation = "met";
     }
-    return {
+    completed = {
       status,
       ...(reason !== undefined ? { reason } : {}),
       ...(expectation !== undefined ? { expectation } : {}),
@@ -2641,6 +2698,7 @@ async function runProbePlanPipeline(
       isolation: isolationField,
       dryRunLogPaths: setupLogPaths,
     };
+    return completed;
   } catch (err) {
     caughtError = err;
     throw err;
@@ -2766,11 +2824,21 @@ async function runProbePlanPipeline(
     // pushes the library-caller-only warning instead when the run's own
     // signal is already aborted, same as the single probe's call.
     {
-      const { logPath: rebuildLogPath } = await finalRebuildOrWarn(
-        capturedRt,
-        warnings,
-        { restoreConfirmed, mutantApplied: anyMutantApplied },
-      );
+      const { logPath: rebuildLogPath, logCapped: rebuildCapped } =
+        await finalRebuildOrWarn(capturedRt, warnings, {
+          restoreConfirmed,
+          mutantApplied: anyMutantApplied,
+        });
+      // Only the plan's own verdict changes: each row reports its own
+      // mutant run, which was not cut.
+      if (rebuildCapped && completed !== undefined) {
+        const { expectation: _dropped, ...rest } = completed;
+        emergencyResult = {
+          ...rest,
+          status: "inconclusive",
+          reason: "log_cap",
+        };
+      }
       // `setupLogPaths` is the exact array the normal-completion return
       // above names as `dryRunLogPaths` (set once from `setup.run.logPaths`
       // and never reassigned again on this path): pushing here still
@@ -2803,6 +2871,7 @@ async function runProbePlanPipeline(
 export async function probePlan(
   opts: ProbePlanOptions,
 ): Promise<ProbePlanResult> {
+  requireLogLimit(opts.maxLogMiB);
   let result: ProbePlanResult;
   try {
     result = await runProbePlanPipeline(opts);

@@ -9,6 +9,14 @@ export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
   /** Timeout in milliseconds. No timeout when omitted. */
   timeoutMs?: number;
+  /** Limit on the size of the log file, in MiB (1024 * 1024 bytes), a
+   * positive finite number; any other value rejects the call. The bytes
+   * counted are the ones written to the log, stdout and stderr together.
+   * Output that would take the log past the limit is not written, nothing
+   * after it is either, and the command's process group is killed with
+   * `SIGKILL`; the result says so in `logCapped`. No limit when
+   * omitted. */
+  maxLogMiB?: number;
   /** Directory the log file is written into (created if missing). */
   logDir: string;
   /** Log file basename. Defaults to a name derived from the current time. */
@@ -50,6 +58,14 @@ export interface ExecResult {
    * `--timeout`): an abort is the caller asking to stop, not the command
    * itself running too long. */
   aborted: boolean;
+  /** True when the output would have taken the log past
+   * `ExecOptions.maxLogMiB`: the log was cut there and the process group
+   * killed. Such a run carries no verdict about the command, whatever
+   * `exitCode` says (the command itself may have exited `0` before the
+   * kill landed). `execCommand` always sets it; optional so that an
+   * `ExecLike` of the caller's own, which enforces no limit, stays
+   * valid. */
+  logCapped?: boolean;
   /** True when the log file write stream reported an error (e.g. the
    * disk filled, or a path collision like a directory where a file was
    * expected). The command's own exit code and tails are still reported;
@@ -87,14 +103,23 @@ export interface ExecResult {
   stderrTruncated: boolean;
 }
 
-/** The two `ExecResult` fields the verdict predicates below read: a
- * narrow parameter type, so a caller may pass a whole `ExecResult` or
- * any smaller record carrying just these two. */
-export type RunVerdictFields = Pick<ExecResult, "timedOut" | "exitCode">;
+/** The `ExecResult` fields the verdict predicates below read: a narrow
+ * parameter type, so a caller may pass a whole `ExecResult` or any
+ * smaller record carrying just these. */
+export type RunVerdictFields = Pick<
+  ExecResult,
+  "timedOut" | "exitCode" | "logCapped"
+>;
+
+/** Whether `value` can be used as `ExecOptions.maxLogMiB`. */
+export function isLogLimitMiB(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
 
 /**
- * Whether a run ended without reporting an exit code of its own, so it
- * carries no verdict about the command at all: this package's own
+ * Whether a run carries no verdict about the command at all: it was cut at
+ * its log limit (`logCapped: true`, whatever its exit code), or it ended
+ * without reporting an exit code of its own because this package's own
  * `--timeout` killed it (`timedOut: true`), or something outside it did
  * (a `kill` reaching the run's own process-group leader, an OOM killer
  * picking that leader, a CI cancel), which arrives here as
@@ -107,18 +132,18 @@ export type RunVerdictFields = Pick<ExecResult, "timedOut" | "exitCode">;
  * the disjunction out again.
  */
 export function reportedNoVerdict(run: RunVerdictFields): boolean {
-  return run.timedOut || run.exitCode === null;
+  return run.logCapped === true || run.timedOut || run.exitCode === null;
 }
 
 /**
  * The subset of `reportedNoVerdict` that something OUTSIDE this package
- * caused: no exit code, and this package's own `--timeout` was not what
- * killed the run. Kept apart because a timeout already reports itself
- * through the envelope's own `timedOut` field, so only this shape needs
+ * caused: no exit code, and neither this package's own `--timeout` nor its
+ * log limit was what killed the run. Kept apart because those two report
+ * themselves (`timedOut`, the reason `log_cap`), so only this shape needs
  * a warning to say what happened to the run.
  */
 export function wasSignalKilled(run: RunVerdictFields): boolean {
-  return !run.timedOut && run.exitCode === null;
+  return !run.logCapped && !run.timedOut && run.exitCode === null;
 }
 
 /**
@@ -278,13 +303,15 @@ class TailKeeper {
  * (last 60 lines and at most 6000 characters per stream), and resolves with
  * the exit code, duration, tails, log path, and whether the timeout fired.
  *
- * The command runs in its own process group, and both the timeout and
- * `options.signal` signal that whole group, so a descendant the command
+ * The command runs in its own process group, and the timeout,
+ * `options.signal` and the log limit (`options.maxLogMiB`) signal that
+ * whole group, so a descendant the command
  * spawned dies with it instead of outliving the run and holding its stdio
  * pipes open. The timeout sends `SIGTERM` and escalates to `SIGKILL`
  * after a short grace; an abort sends `SIGKILL` outright, because its
  * caller is stopping either way and a `SIGTERM`-trapping command would
- * survive the grace. A descendant that puts itself in a process group of
+ * survive the grace, and so does the log limit, because the command is
+ * then only producing output that is thrown away. A descendant that puts itself in a process group of
  * its own is out of that reach; the run still settles a short grace after
  * the command itself exits rather than waiting on the pipes.
  */
@@ -293,6 +320,17 @@ export function execCommand(
   options: ExecOptions,
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
+    const { maxLogMiB } = options;
+    if (maxLogMiB !== undefined && !isLogLimitMiB(maxLogMiB)) {
+      reject(
+        new RangeError(
+          `maxLogMiB must be a positive number of mebibytes (got ${String(maxLogMiB)})`,
+        ),
+      );
+      return;
+    }
+    const maxLogBytes =
+      maxLogMiB === undefined ? Infinity : maxLogMiB * 1024 * 1024;
     ensurePrivateDir(options.logDir);
     const logFileName =
       options.logFileName ??
@@ -340,6 +378,8 @@ export function execCommand(
     const start = Date.now();
     let timedOut = false;
     let aborted = false;
+    let logCapped = false;
+    let loggedBytes = 0;
     let settled = false;
     let outputMayBeIncomplete = false;
     let flushTimer: NodeJS.Timeout | undefined;
@@ -496,15 +536,32 @@ export function execCommand(
       options.signal?.removeEventListener("abort", onAbort);
     };
 
+    /** The one place output reaches the log, and so the one place the log
+     * limit is enforced. What is counted is the decoded text that is
+     * written, not the raw chunk: invalid UTF-8 grows when decoded. A
+     * piece of output that would pass the limit is dropped whole, and so
+     * is everything after it; the pipes go on being read (and the tails
+     * kept) until the killed command's ends of them close. */
+    const writeLog = (text: string): void => {
+      // Never reset, so once past the limit it stays past it.
+      loggedBytes += Buffer.byteLength(text, "utf8");
+      if (loggedBytes <= maxLogBytes) {
+        logStream.write(text);
+        return;
+      }
+      logCapped = true;
+      signalGroup("SIGKILL");
+    };
+
     child.stdout.on("data", (data: Buffer) => {
       const text = stdoutDecoder.write(data);
       stdoutTail.push(text);
-      logStream.write(text);
+      writeLog(text);
     });
     child.stderr.on("data", (data: Buffer) => {
       const text = stderrDecoder.write(data);
       stderrTail.push(text);
-      logStream.write(text);
+      writeLog(text);
     });
 
     const notifyStdioClosed = () => {
@@ -570,12 +627,12 @@ export function execCommand(
       const stdoutRemainder = stdoutDecoder.end();
       if (stdoutRemainder) {
         stdoutTail.push(stdoutRemainder);
-        logStream.write(stdoutRemainder);
+        writeLog(stdoutRemainder);
       }
       const stderrRemainder = stderrDecoder.end();
       if (stderrRemainder) {
         stderrTail.push(stderrRemainder);
-        logStream.write(stderrRemainder);
+        writeLog(stderrRemainder);
       }
       logStream.end();
       Promise.all([logStreamDone, escalation]).then(() => {
@@ -587,6 +644,7 @@ export function execCommand(
           logPath,
           timedOut,
           aborted,
+          logCapped,
           logWriteFailed: logWriteFailed !== undefined,
           ...(logWriteFailed !== undefined
             ? { logWriteError: logWriteFailed }

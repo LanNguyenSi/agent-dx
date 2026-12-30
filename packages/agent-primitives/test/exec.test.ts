@@ -642,6 +642,91 @@ describe("execCommand", () => {
   });
 });
 
+describe("execCommand: maxLogMiB", () => {
+  /** 1024 bytes. */
+  const LIMIT_MIB = 1 / 1024;
+  const LIMIT_BYTES = 1024;
+
+  it.each([
+    {
+      shape: "one byte over, from a command that exits 0 by itself",
+      cmd: "head -c 1025 /dev/zero",
+      capped: true,
+    },
+    {
+      shape: "exactly the limit",
+      cmd: "head -c 1024 /dev/zero",
+      capped: false,
+    },
+    {
+      shape: "stdout and stderr under it each, over it together",
+      cmd: "head -c 600 /dev/zero; head -c 600 /dev/zero >&2",
+      capped: true,
+    },
+    {
+      shape: "600 raw bytes of invalid UTF-8 that decode to 1800",
+      cmd: "head -c 600 /dev/zero | tr '\\0' '\\377'",
+      capped: true,
+    },
+    {
+      shape: "a cut character at the end of stdout, decoded only at the end",
+      cmd: "head -c 1022 /dev/zero; printf '\\342\\202'",
+      capped: true,
+    },
+    {
+      shape: "a cut character at the end of stderr, decoded only at the end",
+      cmd: "{ head -c 1022 /dev/zero; printf '\\342\\202'; } >&2",
+      capped: true,
+    },
+  ])("$shape: logCapped $capped", async ({ cmd, capped }) => {
+    const result = await execCommand(cmd, {
+      logDir: makeTmpDir(),
+      maxLogMiB: LIMIT_MIB,
+    });
+
+    expect(result.logCapped).toBe(capped);
+    expect(fs.statSync(result.logPath).size).toBeLessThanOrEqual(LIMIT_BYTES);
+  });
+
+  // The command would outlive the test without the cut: what it writes is
+  // finite, so a missing cut costs a failed assertion, not the disk.
+  it("kills the whole process group at the cut and keeps what was written before it", async () => {
+    const result = await execCommand(
+      "echo first; sleep 0.3; sleep 30 & head -c 100000 /dev/zero; wait",
+      { logDir: makeTmpDir(), maxLogMiB: LIMIT_MIB, timeoutMs: 10_000 },
+    );
+
+    expect(result.logCapped).toBe(true);
+    expect(result.timedOut).toBe(false);
+    expect(result.exitCode).toBeNull();
+    // Nothing of the group is left holding the pipes.
+    expect(result.outputMayBeIncomplete).toBe(false);
+    expect(fs.readFileSync(result.logPath, "utf8")).toBe("first\n");
+  }, 20_000);
+
+  it("without the option the log is not limited", async () => {
+    const result = await execCommand("head -c 3000000 /dev/zero", {
+      logDir: makeTmpDir(),
+    });
+
+    expect(result.logCapped).toBe(false);
+    expect(result.exitCode).toBe(0);
+    expect(fs.statSync(result.logPath).size).toBe(3_000_000);
+  });
+
+  it.each([Number.NaN, 0, -1, Number.POSITIVE_INFINITY])(
+    "refuses maxLogMiB %s before it starts anything",
+    async (maxLogMiB) => {
+      const logDir = path.join(makeTmpDir(), "logs");
+
+      await expect(
+        execCommand("echo hi", { logDir, maxLogMiB }),
+      ).rejects.toThrow(RangeError);
+      expect(fs.existsSync(logDir)).toBe(false);
+    },
+  );
+});
+
 describe("signalNumberFromExitCode(): the 128 + N band's own boundaries", () => {
   // The band is 129 through 192 (128 + every signal number a POSIX
   // system can deliver, 1..31 shared by macOS and Linux plus Linux's
