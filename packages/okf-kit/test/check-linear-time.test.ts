@@ -88,24 +88,29 @@ const rows: Array<[string, () => Bundle, string]> = [
   ],
   [
     "a backticked run of directories",
-    () => doc("../z.ts:1\n\n`" + fill("a/", 200)),
+    () => doc("../z.ts:1\n\n`" + fill("a/", 290)),
     "path-traversal-rejected",
   ],
   [
     "a run of path characters, prose references on",
-    () => prose("see line 9 of src/a.ts.\n\n" + fill("a", 160)),
+    () => prose("see line 9 of src/a.ts.\n\n" + fill("a", 200)),
     "out-of-bounds",
   ],
-  ["a run of `[`", () => doc("[g](gone.md)\n\n" + fill("[", 180)), "gone.md"],
   [
-    "a run of unclosed `[](`",
-    () => doc("[g](gone.md)\n\n" + fill("[](", 240)),
+    "a run of `[`",
+    // The closing `)` keeps the run inside what the link scan reads.
+    () => doc("[g](gone.md)\n\n" + fill("[", 200) + "\n\n)"),
     "gone.md",
   ],
-  ["a run of `[^`", () => v02("[^nope]\n\n" + fill("[^", 160)), "[^nope]"],
+  [
+    "a run of unclosed `[](`",
+    () => doc("[g](gone.md)\n\n" + fill("[](", 300)),
+    "gone.md",
+  ],
+  ["a run of `[^`", () => v02("[^nope]\n\n" + fill("[^", 300)), "[^nope]"],
   [
     "a long backtick run inside a paragraph, footnotes on",
-    () => v02("[^nope] " + fill("`", 75) + fill(" y", 75)),
+    () => v02("[^nope] " + fill("`", 92) + fill(" y", 92)),
     "[^nope]",
   ],
   [
@@ -130,12 +135,12 @@ const rows: Array<[string, () => Bundle, string]> = [
   ],
   [
     "a heading with a run of blanks",
-    () => index("prose\n\n# x" + fill(" ", 140) + "y\n"),
+    () => index("prose\n\n# x" + fill(" ", 240) + "y\n"),
     "free prose",
   ],
   [
     "a heading with blanks before a `#`",
-    () => index("prose\n\n# x" + fill(" ", 180) + "#y\n"),
+    () => index("prose\n\n# x" + fill(" ", 230) + "#y\n"),
     "free prose",
   ],
   [
@@ -168,12 +173,12 @@ const rows: Array<[string, () => Bundle, string]> = [
   ],
   [
     "generated.by full of `/` with a space, v0.2",
-    () => generatedBy("0.2", fill("a/", 150) + " x"),
+    () => generatedBy("0.2", fill("a/", 320) + " x"),
     "generated.by",
   ],
   [
     "generated.by full of `:` with a space, v0.3",
-    () => generatedBy("0.3", fill("a:", 270) + " x"),
+    () => generatedBy("0.3", fill("a:", 320) + " x"),
     "generated.by",
   ],
   [
@@ -188,7 +193,7 @@ const rows: Array<[string, () => Bundle, string]> = [
   ],
   [
     "many short forms after many citations",
-    () => doc(fill("../z.ts:1 ", 675) + fill(", :1-1 ", 675)),
+    () => doc(fill("../z.ts:1 ", 1000) + fill(", :1-1 ", 1000)),
     "path-traversal-rejected",
   ],
   [
@@ -198,22 +203,22 @@ const rows: Array<[string, () => Bundle, string]> = [
   ],
   [
     "many citations after many heading-section citations",
-    () => doc(fill("`../z.md:#h` ", 700) + fill("../z.ts:1 ", 700)),
+    () => doc(fill("`../z.md:#h` ", 1400) + fill("../z.ts:1 ", 1400)),
     "path-traversal-rejected",
   ],
   [
     "many malformed heading-section citations",
-    () => doc(fill("`../z.md:#h` ", 1200) + fill("`../y.md:#` ", 1200)),
+    () => doc(fill("`../z.md:#h` ", 1400) + fill("`../y.md:#` ", 1400)),
     "heading-section-malformed",
   ],
   [
     "many malformed unrecognised-extension citations",
-    () => doc(fill("`../z.zz:1-2` ", 1400) + fill("`../y.zz:1#` ", 1400)),
+    () => doc(fill("`../z.zz:1-2` ", 1650) + fill("`../y.zz:1#` ", 1650)),
     "extension-unrecognised",
   ],
   [
     "many malformed anchors on one line",
-    () => doc(fill('../z.ts:1#" ', 2200)),
+    () => doc(fill("../z.ts:1# ", 4000)),
     "path-traversal-rejected",
   ],
   [
@@ -224,7 +229,7 @@ const rows: Array<[string, () => Bundle, string]> = [
   [
     "a long log.md without entries",
     () => ({
-      files: { "log.md": fill("x\n", 320) + fill("src/a.ts:1 ", 20) },
+      files: { "log.md": fill("x\n", 360) + fill("src/a.ts:1 ", 20) },
     }),
     "log.md",
   ],
@@ -290,6 +295,16 @@ describe("citations that touch each other or sit in a code span", () => {
       "` src/a.ts:1 , :8-9 `",
       [],
     ],
+    [
+      "a citation that starts right after a short form's colon leaves it alone",
+      "src/a.ts:1 , :8-9.ts:1",
+      [shortForm],
+    ],
+    [
+      "a dash earlier on the same line does not make a citation a wrapped tail",
+      "see a-b src/a.ts:9",
+      [past("src/a.ts:9")],
+    ],
   ];
 
   it.each(cases)("%s", (_name, body, expected) => {
@@ -305,7 +320,10 @@ describe("citations that touch each other or sit in a code span", () => {
       files: {
         // The third `x.ts` must not take the bare second one for a mention.
         "one.md": FRONT + "pkg/one/x.ts:1 then x.ts:9 then x.ts:8",
-        "two.md": FRONT + "pkg/two/x.ts:1 then x.ts:9",
+        // A mention that only comes later resolves nothing.
+        "three.md": FRONT + "x.ts:9 then pkg/one/x.ts:1",
+        // Of two earlier mentions, the nearer one.
+        "two.md": FRONT + "pkg/one/x.ts:1 pkg/two/x.ts:1 then x.ts:9",
       },
       repo: { "pkg/one/x.ts": "1\n", "pkg/two/x.ts": "2\n" },
     });
@@ -314,6 +332,11 @@ describe("citations that touch each other or sit in a code span", () => {
       "resolvedTo: pkg/one/x.ts",
       "resolvedTo: pkg/two/x.ts",
     ]);
+  });
+
+  it("cuts the text reported for a malformed anchor at 60 characters", () => {
+    const { messages } = check(doc('src/a.ts:1#"' + "y".repeat(80)));
+    expect(messages.join("\n")).toContain(`(raw: "\"${"y".repeat(59)}")`);
   });
 
   it("judges a log.md that starts with a blank line", () => {
