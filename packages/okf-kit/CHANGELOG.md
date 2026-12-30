@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-30
+
 ### Security
 
 - `check` no longer stalls on a document built to be slow to scan (a very long
