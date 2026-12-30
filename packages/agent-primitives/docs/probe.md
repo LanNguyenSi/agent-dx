@@ -1981,7 +1981,7 @@ find in its output. The probe is `status: "inconclusive"`, `reason:
 "log_cap"`, exit `2`, and the mutated file is restored. A rewrite of the
 target made by the baseline's own `--pre` or test command is not undone: it
 stays as written (after a cut baseline test command a warning names the kept
-backup; after a cut baseline `--pre` no backup is kept).
+backup; after a cut `--pre` of the first baseline no backup is kept).
 
 - a baseline `--pre` or test command refuses the run before any mutant is
   applied;
