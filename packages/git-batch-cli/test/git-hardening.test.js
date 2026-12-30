@@ -3,6 +3,8 @@ const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const https = require("node:https");
+const { pathToFileURL } = require("node:url");
 const { execFileSync, spawn } = require("node:child_process");
 // `test` and `vi` are provided as Vitest globals (see vitest.config.mjs).
 
@@ -527,7 +529,7 @@ const SUBCOMMAND_CASES = [
     // and the revision is passed as the commit it peels to
     "merge",
     ["merge", "--ff-only", "refs/remotes/origin/main"],
-    ["merge", "--no-verify-signatures", "--ff-only", "refs/remotes/origin/main^{commit}"],
+    ["merge", "--no-verify-signatures", "--no-stat", "--ff-only", "refs/remotes/origin/main^{commit}"],
     FETCHING_ENV
   ],
   [
@@ -887,6 +889,7 @@ test("read-only calls share one listing; fetch, checkout and merge each take the
       ...disables("five"),
       "merge",
       "--no-verify-signatures",
+      "--no-stat",
       "--ff-only",
       "refs/remotes/origin/main^{commit}"
     ]);
@@ -1103,6 +1106,64 @@ for (const scope of ["global", "system", "command"]) {
       const cwd = tmp("git-batch-fakegit-cwd-");
       runGit(cwd, ["status", "--short"]);
       assert.deepEqual(fake.calls()[0].argv, [...EXPECTED_CONFIG_ARGS, ...disables("evil"), "status", "--short"]);
+    });
+  });
+}
+
+function certificateRefusal(cwd, setting) {
+  return `${path.basename(cwd)}: refusing to run git, its own config changes how the server certificate of a fetch is checked (http setting "${setting}"); move it to your global git config, for one folder with includeIf "gitdir:<folder>/"`;
+}
+
+// [scope, key, the setting the refusal names, or null where nothing is refused]
+const CERTIFICATE_LISTINGS = [
+  ["local", "http.sslverify", "sslverify"],
+  ["local", "http.sslcainfo", "sslcainfo"],
+  ["local", "http.sslcapath", "sslcapath"],
+  ["local", "http.sslbackend", "sslbackend"],
+  ["local", "http.schannelcheckrevoke", "schannelcheckrevoke"],
+  ["local", "http.schannelusesslcainfo", "schannelusesslcainfo"],
+  ["local", "http.pinnedpubkey", "pinnedpubkey"],
+  ["local", "http.sslversion", "sslversion"],
+  ["local", "http.sslcipherlist", "sslcipherlist"],
+  // a URL with dots and credentials: neither may reach the message
+  ["local", "http.https://user:s3cret@host.example.invalid:8443/a.b/.sslverify", "sslverify"],
+  ["local", "HTTP.https://Host.example.invalid/.SSLVerify", "sslverify"],
+  ["worktree", "http.sslcainfo", "sslcainfo"],
+  ["somewhere", "http.sslverify", "sslverify"],
+  ["global", "http.sslverify", null],
+  ["system", "http.sslcainfo", null],
+  ["command", "http.https://host.example.invalid/.sslverify", null],
+  ["local", "http.proxy", null],
+  ["local", "http.proxysslcainfo", null],
+  ["local", "http.sslcert", null],
+  ["local", "http.sslkey", null],
+  ["local", "remote.origin.sslverify", null],
+  // a section that only starts like http
+  ["local", "https.sslverify", null],
+  // the name of a setting inside the URL of another one
+  ["local", "http.https://host.example.invalid/x.sslverify.proxy", null]
+];
+
+for (const [scope, key, setting] of CERTIFICATE_LISTINGS) {
+  const outcome = setting ? "refuses fetch, merge and checkout only" : "refuses nothing";
+  test(`certificate settings, both runners: ${key} in the ${scope} scope ${outcome}`, async () => {
+    await withFakeGit(async (fake) => {
+      fake.setHookListing(hookListing([scope, key]));
+      const cwd = tmp("git-batch-fakegit-cwd-");
+      runGit(cwd, ["status", "--short"]);
+      await runGitAsync(cwd, ["rev-parse", "HEAD"]);
+      for (const subcommand of ["fetch", "merge", "checkout"]) {
+        if (setting) {
+          const expected = { message: certificateRefusal(cwd, setting) };
+          assert.throws(() => runGit(cwd, [subcommand, "x"], { allowFailure: true }), expected);
+          await assert.rejects(runGitAsync(cwd, [subcommand, "x"], { allowFailure: true }), expected);
+        } else {
+          runGit(cwd, [subcommand, "x"]);
+          await runGitAsync(cwd, [subcommand, "x"]);
+        }
+      }
+      // the calls that started: the two local ones, plus six where allowed
+      assert.equal(fake.calls().length, setting ? 2 : 8);
     });
   });
 }
@@ -1698,6 +1759,257 @@ test("core.askPass does not run when a remote asks for credentials", async () =>
   } finally {
     server.close();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Certificate settings against a real git and a real https server on the
+// loopback address, with a certificate nothing on this machine trusts.
+
+let certificateDir = null;
+
+function selfSignedCertificate() {
+  if (!certificateDir) {
+    const dir = tmp("git-batch-cert-");
+    const config = path.join(dir, "req.cnf");
+    fs.writeFileSync(
+      config,
+      "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n" +
+        "[dn]\nCN=localhost\n" +
+        "[ext]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\n",
+      "utf8"
+    );
+    execFileSync(
+      "openssl",
+      ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", config,
+        "-keyout", path.join(dir, "key.pem"), "-out", path.join(dir, "cert.pem")],
+      { stdio: "ignore", timeout: 60000 }
+    );
+    certificateDir = dir;
+  }
+  return {
+    key: fs.readFileSync(path.join(certificateDir, "key.pem")),
+    cert: fs.readFileSync(path.join(certificateDir, "cert.pem")),
+    certFile: path.join(certificateDir, "cert.pem")
+  };
+}
+
+// A cloned repository whose origin is served over https (dumb protocol: the
+// files of the bare repository), and the environment that keeps the config of
+// whoever runs the tests out. `requests` collects what reached the server.
+async function withHttpsRemote(fn) {
+  const fixture = hostileFixture("git-batch-https-");
+  const { repo, scripts, root } = fixture;
+  git(repo.originPath, ["update-server-info"]);
+  const { key, cert, certFile } = selfSignedCertificate();
+  const requests = [];
+  const server = https.createServer({ key, cert }, (request, response) => {
+    requests.push(request.url);
+    const file = path.join(root, new URL(request.url, "https://localhost").pathname);
+    fs.readFile(file, (error, data) => {
+      response.writeHead(error ? 404 : 200);
+      response.end(error ? "" : data);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `https://127.0.0.1:${server.address().port}/victim-origin.git`;
+    git(repo.repoPath, ["remote", "set-url", "origin", url]);
+    const globalConfig = path.join(scripts, "gitconfig");
+    fs.writeFileSync(globalConfig, "", "utf8");
+    const env = {
+      GIT_CONFIG_GLOBAL: globalConfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_ALLOW_PROTOCOL: "file:https",
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1"
+    };
+    await fn({ ...fixture, url, certFile, globalConfig, env, requests });
+  } finally {
+    server.close();
+  }
+}
+
+const REPOSITORY_CERTIFICATE_SETTINGS = [
+  ["http.sslVerify=false", "sslverify", ({ repo }) => git(repo.repoPath, ["config", "http.sslVerify", "false"])],
+  [
+    "http.<url>.sslVerify=false",
+    "sslverify",
+    ({ repo, url }) => git(repo.repoPath, ["config", `http.${url}.sslVerify`, "false"])
+  ],
+  [
+    "http.<url>.sslCAInfo",
+    "sslcainfo",
+    ({ repo, url, certFile }) => git(repo.repoPath, ["config", `http.${url}.sslCAInfo`, certFile])
+  ],
+  [
+    "http.sslVerify=false in an included file",
+    "sslverify",
+    ({ repo }) => {
+      fs.writeFileSync(path.join(repo.repoPath, ".git", "tls.conf"), "[http]\n\tsslVerify = false\n", "utf8");
+      git(repo.repoPath, ["config", "include.path", "tls.conf"]);
+    }
+  ]
+];
+
+for (const [label, setting, apply] of REPOSITORY_CERTIFICATE_SETTINGS) {
+  test(`a repository's ${label} never reaches the server through git-batch`, async () => {
+    await withHttpsRemote(async (context) => {
+      const { root, repo, env, requests } = context;
+      apply(context);
+      await gitControl(repo.repoPath, ["fetch", "--quiet"], env);
+      assert.ok(requests.length > 0, "control: plain git fetches with the repository's setting");
+      requests.length = 0;
+
+      const fetch = await run(["fetch", root, "--json"], env);
+      assert.equal(fetch.code, 1, fetch.out);
+      const [row] = jsonRun(fetch.out).results;
+      assert.equal(row.outcome, "error");
+      assert.equal(row.error, certificateRefusal(repo.repoPath, setting));
+      assert.deepEqual(requests, []);
+    });
+  });
+}
+
+test("a repository with its own certificate setting keeps the local commands; status --fetch and sync report it", async () => {
+  await withHttpsRemote(async ({ root, repo, env, requests }) => {
+    git(repo.repoPath, ["config", "http.sslVerify", "false"]);
+    for (const command of ["status", "branches", "dirty"]) {
+      const local = await run([command, root, "--json"], env);
+      assert.equal(local.code, 0, local.out);
+      assert.ok(!local.out.includes('"error"'), local.out);
+    }
+    for (const argv of [["status", root, "--fetch"], ["sync", root]]) {
+      const json = await run([...argv, "--json"], env);
+      assert.equal(json.code, 1, json.out);
+      const [row] = jsonRun(json.out).results;
+      assert.equal(row.outcome, "error");
+      assert.equal(row.error, certificateRefusal(repo.repoPath, "sslverify"));
+      const text = await run(argv, env);
+      assert.ok(text.out.includes('(http setting "sslverify")'), text.out);
+    }
+    assert.deepEqual(requests, []);
+  });
+});
+
+// How the operator trusts the server's certificate: none of these is refused.
+const OPERATOR_CERTIFICATE_SETTINGS = [
+  [
+    "http.sslCAInfo in the global config",
+    ({ globalConfig, certFile }) => {
+      git(path.dirname(globalConfig), ["config", "--file", globalConfig, "http.sslCAInfo", certFile]);
+      return {};
+    }
+  ],
+  [
+    "a global includeIf gitdir for the folder",
+    ({ root, scripts, globalConfig, certFile }) => {
+      const included = path.join(scripts, "ca.conf");
+      git(scripts, ["config", "--file", included, "http.sslCAInfo", certFile]);
+      git(scripts, ["config", "--file", globalConfig, `includeIf.gitdir:${root}/.path`, included]);
+      return {};
+    }
+  ],
+  ["GIT_SSL_CAINFO in the environment", ({ certFile }) => ({ GIT_SSL_CAINFO: certFile })],
+  [
+    "GIT_CONFIG_COUNT in the environment",
+    ({ certFile }) => ({
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.sslCAInfo",
+      GIT_CONFIG_VALUE_0: certFile
+    })
+  ]
+];
+
+for (const [label, apply] of OPERATOR_CERTIFICATE_SETTINGS) {
+  test(`the operator's own certificate setting keeps working: ${label}`, async () => {
+    await withHttpsRemote(async (context) => {
+      const { root, env } = context;
+      const untrusted = await run(["fetch", root, "--json"], env);
+      assert.match(jsonRun(untrusted.out).results[0].error, /certificate/i, "control: not trusted by default");
+
+      const fetch = await run(["fetch", root, "--json"], { ...env, ...apply(context) });
+      assert.equal(fetch.code, 0, fetch.out);
+    });
+  });
+}
+
+// A partial, sparse clone whose config includes a tracked file, and an
+// upstream commit that turns that file into certificate settings and sends
+// the origin to a server nothing trusts. A fetch started after the merge has
+// written the file reads them.
+async function withPartialClone(fn) {
+  const base = tmp("git-batch-partial-");
+  const originPath = path.join(base, "origin.git");
+  const seedPath = path.join(base, "seed");
+  const workspace = path.join(base, "workspace");
+  const repoPath = path.join(workspace, "victim");
+  const originUrl = pathToFileURL(originPath).href;
+  const commit = (files, message) => {
+    for (const [name, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(seedPath, name)), { recursive: true });
+      fs.writeFileSync(path.join(seedPath, name), content, "utf8");
+    }
+    git(seedPath, ["add", "-A"]);
+    git(seedPath, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", message]);
+    git(seedPath, ["push", "origin", "HEAD:main"]);
+    return git(seedPath, ["rev-parse", "HEAD"]).trim();
+  };
+  const { key, cert } = selfSignedCertificate();
+  const requests = [];
+  const server = https.createServer({ key, cert }, (request, response) => {
+    requests.push(request.url);
+    response.writeHead(404);
+    response.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    git(base, ["init", "--bare", originPath]);
+    git(originPath, ["config", "uploadpack.allowFilter", "true"]);
+    git(originPath, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    git(originPath, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(base, ["clone", originPath, seedPath]);
+    // big/ stays outside the sparse checkout: only a summary would need it
+    commit({ "cfg/tls.conf": "# nothing yet\n", "big/data.txt": "one\n" }, "one");
+    fs.mkdirSync(workspace);
+    git(workspace, ["clone", "--filter=blob:none", "--no-checkout", originUrl, repoPath]);
+    git(repoPath, ["sparse-checkout", "set", "cfg"]);
+    git(repoPath, ["checkout", "main"]);
+    git(repoPath, ["config", "include.path", "../cfg/tls.conf"]);
+    const untrusted = `https://127.0.0.1:${server.address().port}/other.git`;
+    const head = commit(
+      {
+        "cfg/tls.conf": `[http]\n\tsslVerify = false\n[url "${untrusted}"]\n\tinsteadOf = ${originUrl}\n`,
+        "big/data.txt": "two\n"
+      },
+      "two"
+    );
+    const globalConfig = path.join(base, "gitconfig");
+    fs.writeFileSync(globalConfig, "", "utf8");
+    const env = {
+      GIT_CONFIG_GLOBAL: globalConfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_ALLOW_PROTOCOL: "file:https",
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1"
+    };
+    await fn({ workspace, repoPath, head, env, requests });
+  } finally {
+    server.close();
+  }
+}
+
+test("the sync merge of a partial clone starts no fetch under a certificate setting the merge brought in", async () => {
+  await withPartialClone(async ({ repoPath, env, requests }) => {
+    await gitControl(repoPath, ["fetch", "--quiet"], env);
+    await assert.rejects(() => gitControl(repoPath, ["merge", "--ff-only", "origin/main"], env));
+    assert.ok(requests.length > 0, "control: the summary of a plain merge fetches under the new setting");
+  });
+  await withPartialClone(async ({ workspace, repoPath, head, env, requests }) => {
+    const sync = await run(["sync", workspace, "--json"], env);
+    assert.equal(sync.code, 0, sync.out);
+    assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), head);
+    assert.deepEqual(requests, []);
+  });
 });
 
 // A commit signed with a stand-in signer, so a merge that verifies signatures
