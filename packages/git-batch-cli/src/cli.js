@@ -19,9 +19,6 @@ const DEFAULT_GIT_TIMEOUT_SECONDS = 120;
 // setTimeout takes at most 2^31 - 1 ms; a larger delay fires at once. This is
 // the largest whole number of seconds below that.
 const MAX_GIT_TIMEOUT_SECONDS = 2147483;
-// How long a git that has ended may take to close its output once the time
-// limit of its call has passed.
-const ENDED_GIT_GRACE_MS = 1000;
 // Output the synchronous runner reads from one git call. The hook listing
 // keeps the 1 MiB it always had.
 const MIB = 1024 * 1024;
@@ -31,6 +28,10 @@ const gitLimits = { maxBuffer: GIT_MAX_BUFFER };
 // One run of a command: the time limit of its git calls, and the repositories
 // whose local git call was stopped at it (path to the GitTimeoutError).
 const gitRuns = new AsyncLocalStorage();
+// Milliseconds that runGit, the only synchronous start of git, has held the
+// event loop of this process, summed over all calls. Nothing of a running
+// fetch is read meanwhile, so none of it counts against its time limit.
+let heldMs = 0;
 // The installed tool's version is the package version, read from the
 // package.json next to src/, not the commit of any checkout.
 const PACKAGE_VERSION = JSON.parse(
@@ -440,6 +441,7 @@ function helpText() {
     "                            status --fetch (default 8)",
     "  --git-timeout <s>         Seconds one git fetch or one local git call may run",
     "                            before it is stopped (default 120, 0 = no limit);",
+    "                            a fetch does not count the time of local calls;",
     "                            checkout and merge have none. A limited fetch has no",
     "                            terminal, so ssh cannot prompt. A git stuck in",
     "                            uninterruptible I/O (dead network mount) cannot be",
@@ -2049,6 +2051,7 @@ function runGit(repoPath, args, extraOptions = {}) {
   const timeoutMs = run ? run.timeoutMs : gitTimeoutMs();
   // Outside the try: a refusal must reach the caller even with allowFailure.
   const hardened = hardenedGit(repoPath, args, extraOptions);
+  const calledAt = performance.now();
   try {
     const stdout = execFileSync("git", hardened.args, {
       cwd: hardened.cwd,
@@ -2094,6 +2097,8 @@ function runGit(repoPath, args, extraOptions = {}) {
     const stdout = error.stdout ? String(error.stdout).trim() : "";
     throw new Error(stderr || stdout || `git ${args.join(" ")} failed`, { cause: error });
   } finally {
+    // a call that throws held the loop as long as one that returns
+    heldMs += performance.now() - calledAt;
     afterGitCall(repoPath, args);
   }
 }
@@ -2197,7 +2202,8 @@ function removeSignalListeners() {
 }
 
 // extraOptions.timeoutMs (above 0): the call runs in a process group of its
-// own and the whole group is killed when the time is up. Without allowFailure
+// own and the whole group is killed when the time is up. The time runGit holds
+// the event loop meanwhile is not part of that time. Without allowFailure
 // the promise rejects with a GitTimeoutError; with it, the result carries
 // timedOut: true (and code 1), so no caller reads a stopped call as an
 // ordinary failure by accident. Output is capped at gitLimits.maxBuffer
@@ -2279,17 +2285,24 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
         )
       );
     };
-    let graceGiven = false;
+    // The value of heldMs up to which the limit of this call has been
+    // extended. It starts at the value of now: what was held before this call
+    // started is not its time.
+    let heldGranted = heldMs;
+    const armLimit = (ms) => {
+      timer = setTimeout(stopAtTimeLimit, ms);
+    };
     const stopAtTimeLimit = () => {
       if (settled) {
         return;
       }
-      // git has ended and only its output is still to be read, which takes
-      // more than the turns waited for here: not stopped, unless something
-      // else holds the pipes past the grace.
-      if (!graceGiven && child.exitCode !== null) {
-        graceGiven = true;
-        armLimit(ENDED_GIT_GRACE_MS);
+      // Held time not granted yet is granted now, by arming the timer again:
+      // the loop reads what git has written or how it ended before the limit
+      // is judged again. Only a call with nothing left to grant is stopped.
+      const owed = heldMs - heldGranted;
+      if (owed > 0) {
+        heldGranted = heldMs;
+        armLimit(owed);
         return;
       }
       settled = true;
@@ -2309,12 +2322,6 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
           reject(new GitTimeoutError(repoPath, args, timeoutMs));
         }
       });
-    };
-    const armLimit = (ms) => {
-      // A synchronous git call can have held the event loop past the deadline.
-      // The limit is judged after the loop has polled again, so that a git
-      // that ended meanwhile is seen as ended.
-      timer = setTimeout(() => setImmediate(stopAtTimeLimit), ms);
     };
     if (timeoutMs > 0) {
       armLimit(timeoutMs);
