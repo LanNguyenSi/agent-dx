@@ -144,8 +144,8 @@ export interface ProbeOptions {
   allowOutside?: boolean;
   /** `--env NAME=VALUE` overrides (repeatable), applied to the baseline
    * and the mutant's `--pre`/`-t` alike; echoed under the mutant's
-   * `test.env` in the result. Omitted or empty leaves the test process's
-   * environment as `process.env`. */
+   * `test.env` in the result. They go on top of `callerCommandEnv()`
+   * (`git-env.ts`), the environment the commands get without them. */
   env?: Record<string, string>;
   /** Opt-in safety net for a test runner neither built-in zero-tests
    * detector (`zero-tests.ts`) recognizes: when given, must match the
@@ -1520,8 +1520,8 @@ export interface ProbePlanOptions {
    * mutant's own run, the same as `ProbeOptions.env` for the single
    * form, since `openRunSetup` and the exec calls it seeds are the
    * identical shared code either way (see `probePlan`'s own docblock,
-   * invariant I6). Omitted or empty leaves the test process's
-   * environment as `process.env`. */
+   * invariant I6). They go on top of `callerCommandEnv()` (`git-env.ts`),
+   * the environment the commands get without them. */
   env?: Record<string, string>;
   /** Opt-in `--require-baseline-evidence <regex>`, the same as
    * `ProbeOptions.requireBaselineEvidence`: this checks each of the

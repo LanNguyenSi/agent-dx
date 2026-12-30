@@ -699,7 +699,7 @@ export function startRunArgvTracked<T>(started: Promise<T>): TrackedRun<T> {
  * (`hasPythonTarget`, computed once per probe run); every other run's
  * `env` is untouched, so this parameter changes nothing for a run whose
  * targets are not Python. `PYTHONPYCACHEPREFIX` is merged on top of
- * `env.env` (or `process.env` when `env.env` is undefined), so every
+ * `env.env` (which `setup.ts` always sets), so every
  * OTHER `--env` override the operator gave still reaches the child
  * unchanged. This is safe to do unconditionally here because
  * `setup.ts` never passes `pyCacheIsolation: true` for a run whose own
@@ -716,8 +716,8 @@ export async function runPreThenTest(
     logDir: string;
     timeoutMs?: number;
     signal?: AbortSignal;
-    /** The `process.env` this run's `--pre`/`-t` executes against
-     * (merged with `--env` overrides when any were given): declared
+    /** The environment this run's `--pre`/`-t` executes against
+     * (`callerCommandEnv()` plus every `--env` override): declared
      * here, not left to fall out of a wider type structurally matching
      * by accident, so a future rewrite of this parameter's fields (or
      * of `MutantRuntime.execEnv`, the only caller of this signature)
@@ -1262,10 +1262,8 @@ export interface MutantRuntime {
     logDir: string;
     timeoutMs?: number;
     signal: AbortSignal;
-    /** Merged (`process.env` plus every `--env` override) when at least
-     * one override was given; omitted otherwise, so `execCommand`'s own
-     * `options.env ?? process.env` default is unchanged when `--env` was
-     * never used. */
+    /** `callerCommandEnv()` (`git-env.ts`) plus every `--env` override,
+     * which wins; `setup.ts` always sets it. */
     env?: NodeJS.ProcessEnv;
   };
   /** The raw `--env` overrides (unmerged, never the whole environment),
