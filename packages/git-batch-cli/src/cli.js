@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const { execFileSync, spawn } = require("node:child_process");
 
 const DEFAULT_PROTECTED_BRANCHES = [
@@ -13,7 +14,7 @@ const DEFAULT_PROTECTED_BRANCHES = [
   "trunk"
 ];
 const DEFAULT_FETCH_CONCURRENCY = 8;
-// Seconds a network git call (a fetch) may run; 0 turns the limit off.
+// Seconds one git fetch or one local git call may run; 0 turns the limit off.
 const DEFAULT_GIT_TIMEOUT_SECONDS = 120;
 // setTimeout takes at most 2^31 - 1 ms; a larger delay fires at once. This is
 // the largest whole number of seconds below that.
@@ -24,6 +25,9 @@ const MIB = 1024 * 1024;
 const GIT_MAX_BUFFER = 64 * MIB;
 const HOOK_LISTING_MAX_BUFFER = 1 * MIB;
 const gitLimits = { maxBuffer: GIT_MAX_BUFFER };
+// One run of a command: the time limit of its git calls, and the repositories
+// whose local git call was stopped at it (path to the GitTimeoutError).
+const gitRuns = new AsyncLocalStorage();
 // The installed tool's version is the package version, read from the
 // package.json next to src/, not the commit of any checkout.
 const PACKAGE_VERSION = JSON.parse(
@@ -351,14 +355,18 @@ function parseGitTimeout(value) {
   return numeric;
 }
 
-// Milliseconds for the network calls of one run. A caller that passes no
+// Milliseconds for the git calls of one run. A caller that passes no
 // gitTimeout (the library entry points) gets the default.
-function gitTimeoutMs(options) {
+function gitTimeoutMs(options = {}) {
   const seconds =
     Number.isInteger(options.gitTimeout) && options.gitTimeout >= 0
       ? options.gitTimeout
       : DEFAULT_GIT_TIMEOUT_SECONDS;
   return seconds * 1000;
+}
+
+function inGitRun(options, work) {
+  return gitRuns.run({ timeoutMs: gitTimeoutMs(options), stopped: new Map() }, work);
 }
 
 // The next token is the value, unless it is itself an option: `--exclude
@@ -427,10 +435,12 @@ function helpText() {
     "  --fetch                   (status) Run git fetch --quiet per repo first",
     "  --concurrency <n>         Repositories fetched in parallel by sync, fetch and",
     "                            status --fetch (default 8)",
-    "  --git-timeout <s>         Seconds one git fetch may run in sync, fetch and",
-    "                            status --fetch before it is stopped (default 120,",
-    "                            0 = no limit; a limited git has no terminal, so ssh",
-    "                            cannot prompt)",
+    "  --git-timeout <s>         Seconds one git fetch or one local git call may run",
+    "                            before it is stopped (default 120, 0 = no limit);",
+    "                            checkout and merge have none. A limited fetch has no",
+    "                            terminal, so ssh cannot prompt. A git stuck in",
+    "                            uninterruptible I/O (dead network mount) cannot be",
+    "                            stopped",
     "  --help                    Show this help",
     "  --version                 Print the package version from package.json",
     "                            and exit 0; it names the package version,",
@@ -623,6 +633,10 @@ function validateFilterPatterns(values, optionName) {
 }
 
 async function runStatus(repos, options) {
+  return inGitRun(options, () => statusRows(repos, options));
+}
+
+async function statusRows(repos, options) {
   const context = createRunContext();
   // A skipped entry has no git common dir and runs no fetch, so it is kept out
   // of the shared fetch entirely: it cannot own one for a sibling.
@@ -906,6 +920,10 @@ async function fetchRepoQuiet(repoPath, options = {}) {
 }
 
 function runBranches(repos, options) {
+  return inGitRun(options, () => branchRows(repos, options));
+}
+
+function branchRows(repos, options) {
   return repos.map((repo) => {
     if (isSkippedRepo(repo)) {
       return skippedRepoRow(repo);
@@ -929,6 +947,10 @@ function runBranches(repos, options) {
 }
 
 async function runFetch(repos, options) {
+  return inGitRun(options, () => fetchRows(repos, options));
+}
+
+async function fetchRows(repos, options) {
   const context = createRunContext();
   return runParallelLimit(repos, normalizeFetchConcurrency(options.fetchConcurrency), async (repo) => {
     // Checked before the shared-fetch context is touched, so a skipped entry
@@ -962,6 +984,10 @@ function runList(repos) {
 }
 
 function runDirty(repos, options) {
+  return inGitRun(options, () => dirtyRows(repos));
+}
+
+function dirtyRows(repos) {
   return repos
     .map((repo) => {
       if (isSkippedRepo(repo)) {
@@ -1008,6 +1034,10 @@ function runDirty(repos, options) {
 // no merge or checkout of git-batch writes such a file while a hook-capable
 // git call of another repository, or one of its children, is running.
 async function runSync(repos, options) {
+  return inGitRun(options, () => syncRows(repos, options));
+}
+
+async function syncRows(repos, options) {
   const context = createRunContext();
   const fetched = await runParallelLimit(
     repos,
@@ -1474,13 +1504,20 @@ function createRunContext() {
 }
 
 // Realpath of the git common dir: linked worktrees of one repository share
-// it (and so the ref store). Falls back to the repo path when git cannot say.
+// it (and so the ref store). Falls back to the repo path when git cannot say,
+// a call stopped at its time limit included: for the caller that runs outside
+// a try, where one repository must not reject the whole run.
 function resolveCommonDir(repoPath, context) {
-  return resolveGitLocation(repoPath, context).commonDir;
+  try {
+    return resolveGitLocation(repoPath, context).commonDir;
+  } catch (error) {
+    return repoPath;
+  }
 }
 
 // One rev-parse call for the git dir and the common dir, cached per repo path
-// in the run context. gitDir is null when git cannot say.
+// in the run context. gitDir is null when git cannot say. A call stopped at
+// its time limit throws instead: it says nothing about the repository.
 function resolveGitLocation(repoPath, context) {
   if (context.locations.has(repoPath)) {
     return context.locations.get(repoPath);
@@ -1498,6 +1535,9 @@ function resolveGitLocation(repoPath, context) {
       };
     }
   } catch (error) {
+    if (error instanceof GitTimeoutError) {
+      throw error;
+    }
     location = { gitDir: null, commonDir: repoPath };
   }
   context.locations.set(repoPath, location);
@@ -1509,7 +1549,9 @@ function resolveGitLocation(repoPath, context) {
 // wait for its outcome, so their checkout/merge happens after the fetch and
 // a failed fetch fails them too.
 async function executeSharedGitCommand(repo, args, options, result, context) {
-  const key = `${resolveCommonDir(repo.path, context)}\0${args.join(" ")}`;
+  // not resolveCommonDir: a timeout is this repository's error, also in a dry
+  // run that starts no other git call
+  const key = `${resolveGitLocation(repo.path, context).commonDir}\0${args.join(" ")}`;
   const existing = context.shared.get(key);
   if (!existing) {
     const entry = { owner: repo.name, promise: null };
@@ -1868,6 +1910,10 @@ function readHookListing(repoPath, fetching = false) {
     // signal both throw, and neither reads as "no hooks".
     listing = runGit(repoPath, HOOK_LISTING_ARGS, { hookListing: true });
   } catch (error) {
+    // no refusal: the row keeps the reason
+    if (error instanceof GitTimeoutError) {
+      throw error;
+    }
     throw refuse(`cannot list the hooks its config defines (${listingFailure(error)})`);
   }
   return parseHookListing(listing.stdout, refuse, fetching);
@@ -1924,6 +1970,11 @@ const DROPPED_GIT_ENV_VARS = [
 ];
 
 function hardenedGit(repoPath, args, extraOptions) {
+  // A repository that had a local call stopped is not asked again in this run.
+  const stopped = gitRuns.getStore()?.stopped.get(path.resolve(repoPath));
+  if (stopped) {
+    throw stopped;
+  }
   const [subcommand, ...rest] = args;
   // The listing call itself defines nothing to switch off by name.
   const hookNames = extraOptions.hookListing ? [] : hookNamesForCall(repoPath, subcommand);
@@ -1979,7 +2030,13 @@ function hardenedGit(repoPath, args, extraOptions) {
   };
 }
 
+// The only synchronous start of git. Every call has the time limit of the run
+// (the default outside a run) and SIGKILL at it; a stopped call throws a
+// GitTimeoutError, with allowFailure too. git gets no process group of its own
+// here, so a program it started can survive the kill.
 function runGit(repoPath, args, extraOptions = {}) {
+  const run = gitRuns.getStore();
+  const timeoutMs = run ? run.timeoutMs : gitTimeoutMs();
   // Outside the try: a refusal must reach the caller even with allowFailure.
   const hardened = hardenedGit(repoPath, args, extraOptions);
   try {
@@ -1989,7 +2046,9 @@ function runGit(repoPath, args, extraOptions = {}) {
       // the hook listing is parsed as bytes
       encoding: extraOptions.hookListing ? "buffer" : "utf8",
       maxBuffer: extraOptions.hookListing ? HOOK_LISTING_MAX_BUFFER : gitLimits.maxBuffer,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: timeoutMs,
+      killSignal: "SIGKILL"
     });
 
     return {
@@ -1998,6 +2057,12 @@ function runGit(repoPath, args, extraOptions = {}) {
       stderr: ""
     };
   } catch (error) {
+    if (error.code === "ETIMEDOUT") {
+      // before allowFailure: a cut-off call must not read as an answer
+      const timeout = new GitTimeoutError(repoPath, args, timeoutMs);
+      run?.stopped.set(path.resolve(repoPath), timeout);
+      throw timeout;
+    }
     if (error.code === "ENOBUFS") {
       // Cut-off output is neither a result nor a git failure, with or without
       // allowFailure: say what happened instead of passing on its first bytes.
@@ -2150,13 +2215,16 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     if (tracked) {
       trackGroup(child);
     }
-    const destroyPipes = () => {
+    // After a kill: nothing of the child keeps this process running, also not
+    // a git that does not end (uninterruptible I/O).
+    const releaseChild = () => {
       if (child.stdout) {
         child.stdout.destroy();
       }
       if (child.stderr) {
         child.stderr.destroy();
       }
+      child.unref();
     };
     const stopForLimit = () => {
       if (settled) {
@@ -2173,7 +2241,7 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
       }
       finish();
       // a process that left the group may still hold the pipes
-      destroyPipes();
+      releaseChild();
       afterGitCall(repoPath, args);
       reject(
         new Error(
@@ -2181,28 +2249,35 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
         )
       );
     };
+    const stopAtTimeLimit = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      killGroup(child);
+      finish();
+      // a process that left the group may still hold the pipes
+      releaseChild();
+      afterGitCall(repoPath, args);
+      if (extraOptions.allowFailure) {
+        resolve({
+          code: 1,
+          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+          stderr: Buffer.concat(stderrChunks).toString("utf8"),
+          timedOut: true
+        });
+      } else {
+        reject(new GitTimeoutError(repoPath, args, timeoutMs));
+      }
+    };
     if (timeoutMs > 0) {
-      timer = setTimeout(() => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        killGroup(child);
-        finish();
-        // a process that left the group may still hold the pipes
-        destroyPipes();
-        afterGitCall(repoPath, args);
-        if (extraOptions.allowFailure) {
-          resolve({
-            code: 1,
-            stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-            stderr: Buffer.concat(stderrChunks).toString("utf8"),
-            timedOut: true
-          });
-        } else {
-          reject(new GitTimeoutError(repoPath, args, timeoutMs));
-        }
-      }, timeoutMs);
+      // A synchronous git call can have held the event loop past the deadline.
+      // The limit is judged after the loop has polled again, so that a git
+      // that ended in time is read as ended, and a signal that arrived
+      // meanwhile is handled before the handlers are removed. Two
+      // setImmediate steps, since the first one can run before the call's
+      // close event of that poll.
+      timer = setTimeout(() => setImmediate(() => setImmediate(stopAtTimeLimit)), timeoutMs);
     }
 
     // Buffers, not decoded strings: the byte count is what the limit reads,
