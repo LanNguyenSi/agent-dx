@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-30
+
 ### Added
 
 - **`probe` and `verify` limit the size of each command's log.** The new option `--max-log-mib <n>` (default 1024, as in `guard`) is the limit for the log of each `--pre`, `-t` and check run; past it nothing more is written and the run's process group is killed. Such a run has no verdict, also when the command exited `0` before the kill: `probe` answers `inconclusive` with reason `log_cap` (exit `2`) with the file restored, for the baseline, `--pre`, the mutant run and the final rebuild alike, and `verify` reports the check as `error` with reason `log_cap` (exit `2`) and ends `--repeat` there. Upgrade note: the default applies to every run, so a suite or check that writes more than 1024 MiB to its output is now cut; pass a larger `--max-log-mib` for it. Library callers of `probe()`, `probePlan()` and `verify()` get the same default and can set `maxLogMiB`; `execCommand` stays unlimited unless `maxLogMiB` is given. `worktree create --setup` and `--smoke` stay unlimited.

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-30
+
 ### Added
 
 - `init --stop-hook-only` installs the Claude Code Stop-hook and nothing else: it asks no question, detects no sink and neither reads nor writes `config.yml`, whatever `--config` says, so a scripted hook install needs no answer on stdin and no config write. A hook the Stop group already has is left byte for byte and exits 0; a Claude Code directory that does not exist is refused with exit 1 naming the looked-up path and `CLAUDE_HOME`, and so is a `CLAUDE_HOME` that is a path of another kind, such as a regular file; together with `--sink` or any `--sync-export` option, one given an empty value included, it is refused, because that is a promise `--stop-hook-only` cannot keep. See [Command reference](docs/commands.md).
