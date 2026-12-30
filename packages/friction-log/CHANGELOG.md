@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `init --stop-hook-only` installs the Claude Code Stop-hook and nothing else: it asks no question, detects no sink and neither reads nor writes `config.yml`, whatever `--config` says, so a scripted hook install needs no answer on stdin and no config write. A hook the Stop group already has is left byte for byte and exits 0; a Claude Code directory that does not exist is refused with exit 1 naming the looked-up path and `CLAUDE_HOME`, and so is a `CLAUDE_HOME` that is a path of another kind, such as a regular file; together with `--sink` or any `--sync-export` option, one given an empty value included, it is refused, because that is a promise `--stop-hook-only` cannot keep. See [Command reference](docs/commands.md).
+
+### Fixed
+
+- `init` no longer exits 0 after doing nothing when its input ends before a question is answered. It now exits 1 with one line on stderr saying that no answer came and that nothing was written, and naming `--yes` and `--stop-hook-only`; both questions are asked before any file is written, so `config.yml` and `settings.json` keep their content. A question that fails on its own, as it does on Ctrl+C or Ctrl+D at a terminal, keeps its own message: only input that ends without an answer is called that. Piping answers works for one question only, since the first one reads the whole input; `--yes` and the new `--stop-hook-only` need no answer at all. See [Command reference](docs/commands.md).
+
 ## [0.10.0] - 2026-12-29
 
 ### Fixed

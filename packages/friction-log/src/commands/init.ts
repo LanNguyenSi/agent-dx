@@ -40,9 +40,11 @@ export interface InitDetected {
   /** The Claude Code directory that was looked up (CLAUDE_HOME or
    * ~/.claude); named in the output when the Stop-hook cannot be installed. */
   claudeHome?: string;
-  ghAvailable: boolean;
-  linearKeyPresent: boolean;
-  agentTasksTokenPresent: boolean;
+  /** Absent when the sink detection never ran (`--stop-hook-only` looks only
+   * for the Claude Code directory), which is not the same as "not found". */
+  ghAvailable?: boolean;
+  linearKeyPresent?: boolean;
+  agentTasksTokenPresent?: boolean;
 }
 
 /** Mirrors config.ts's SyncExportConfig; kept as a separate, minimal shape
@@ -65,16 +67,30 @@ export interface InitCommandInput {
    * sync_export block, so a plain `init` re-run stays a no-op for existing
    * users who never asked for sync-export. */
   syncExport?: InitSyncExportInput;
+  /** `--stop-hook-only`: handle nothing but the Claude Code Stop-hook. No
+   * question is asked, no sink is detected and `config.yml` is neither read
+   * nor written, so a `sink` or `syncExport` alongside it is refused. */
+  stopHookOnly?: boolean;
+  /** True when the caller was given any sync-export option at all, which
+   * `syncExport` alone cannot say (a lone `--sync-export-peer` carries no
+   * path or origin, so no `syncExport` is built for it). It is what
+   * `--stop-hook-only` refuses together with. */
+  syncExportRequested?: boolean;
 }
 
 export interface InitCommandOutput {
   configPath: string;
   configWritten: boolean;
-  configExistedBefore: boolean;
-  defaultSink: InitDefaultSink;
+  /** Absent when `config.yml` was not even read (`--stop-hook-only`). */
+  configExistedBefore?: boolean;
+  /** Absent when no sink was detected or chosen (`--stop-hook-only`). */
+  defaultSink?: InitDefaultSink;
   stopHookWrittenTo: string | null;
   detected: InitDetected;
   nextSteps: string[];
+  /** True for the `--stop-hook-only` path: the caller must not report
+   * anything about `config.yml`, which was neither read nor written. */
+  stopHookOnly: boolean;
 }
 
 export interface Prompter {
@@ -90,10 +106,18 @@ export async function runInit(
   input: InitCommandInput = {},
 ): Promise<InitCommandOutput> {
   const configPath = input.configPath ?? defaultConfigPath();
+  // Its own path, taken before anything is read or detected: `--stop-hook-only`
+  // asks no question, runs no sink detection and never touches `config.yml`.
+  if (input.stopHookOnly === true) {
+    return await runStopHookOnly(configPath, input);
+  }
   const detected = (input.detect ?? defaultDetect)();
   const interactive = input.yes !== true;
   const prompt = input.prompt ?? readlinePrompter();
 
+  // Both questions (this one and the Stop-hook offer below) are asked before
+  // the first write, so a question that can get no answer any more (see
+  // InitNoAnswerError) can say that nothing was written.
   const defaultSink =
     input.sink ??
     (interactive
@@ -195,7 +219,82 @@ export async function runInit(
         : null,
       sinkSectionNeedsFillIn(newConfig, defaultSink),
     ),
+    stopHookOnly: false,
   };
+}
+
+/** The `--stop-hook-only` path of `init`: the Claude Code Stop-hook and
+ * nothing else. No question is asked (so a closed stdin cannot stop it), no
+ * sink is detected (so no `which gh` runs and no credential is looked at), and
+ * `config.yml` is neither read nor written, whatever `--config` says. A hook
+ * that is already installed leaves the settings file byte for byte (the
+ * `mergeStopHook` contract) and exits 0; a missing Claude Code directory is
+ * refused with exit 1, and so is any combination with a sink or a sync-export
+ * option, whose promise this path cannot keep. */
+async function runStopHookOnly(
+  configPath: string,
+  input: InitCommandInput,
+): Promise<InitCommandOutput> {
+  const refusedAlongside: string[] = [];
+  if (input.sink !== undefined) refusedAlongside.push("--sink");
+  if (input.syncExport !== undefined || input.syncExportRequested === true) {
+    refusedAlongside.push("a --sync-export option");
+  }
+  if (refusedAlongside.length > 0) {
+    throw new Error(
+      `init: --stop-hook-only cannot be combined with ${refusedAlongside.join(" and ")}: ` +
+        `it asks nothing, chooses no sink and neither reads nor writes config.yml. Nothing was written.`,
+    );
+  }
+  const { claudeHome, claudeCodeSettingsPath } = claudeSettingsLookup();
+  // One condition, two causes: the path is absent, or it is there but no
+  // directory (a regular file at `CLAUDE_HOME`). Both are refused with the same
+  // message, which therefore names both: in the second case the `settings.json`
+  // could only be reached by turning that path into a directory, which the
+  // write cannot do and would report as a raw `EEXIST` from `mkdir`. The full
+  // `init` path keeps reporting that as a failed write, since there the config
+  // write came first.
+  if (claudeCodeSettingsPath === null || !existingDirectory(claudeHome)) {
+    throw new Error(
+      `init: --stop-hook-only needs the Claude Code directory ${sanitizeForTerminalLine(claudeHome)}, which does not exist or is not a directory. ` +
+        `It is looked up under CLAUDE_HOME (default ~/.claude): create it or set CLAUDE_HOME, then re-run "init --stop-hook-only". Nothing was written.`,
+    );
+  }
+  const path = claudeCodeSettingsPath;
+  const before = existsSync(path) ? readFileSync(path, "utf8") : "{}";
+  // mergeStopHook returns the text unchanged exactly when the hook is already
+  // in the Stop group with an empty matcher, so that is the "already
+  // installed" case; it refuses anything it cannot merge before writing.
+  const after = mergeStopHook(before, path);
+  let stopHookWrittenTo: string | null = null;
+  let installed = false;
+  if (after !== before) {
+    writeFileAtomic(path, after);
+    stopHookWrittenTo = path;
+    installed = true;
+  }
+  return {
+    configPath,
+    configWritten: false,
+    stopHookWrittenTo,
+    detected: { claudeCodeSettingsPath: path, claudeHome },
+    nextSteps: buildStopHookOnlyNextSteps(path, installed),
+    stopHookOnly: true,
+  };
+}
+
+function buildStopHookOnlyNextSteps(
+  settingsPath: string,
+  installed: boolean,
+): string[] {
+  const path = sanitizeForTerminalLine(settingsPath);
+  return [
+    installed
+      ? `Stop-hook installed at ${path}; new sessions auto-scan on close.`
+      : `Stop-hook already installed at ${path}; ${path} was left as it was.`,
+    `config.yml was not read or written: --stop-hook-only handles only ${path}.`,
+    `Run "friction-log bilanz" for a summary of the most recent session.`,
+  ];
 }
 
 /** Where a symbolic link ends up, followed link by link so that a dangling
@@ -358,10 +457,34 @@ function suggestSink(d: InitDetected): InitDefaultSink {
  * mount) is not stopped by a signal. */
 const GH_LOOKUP_TIMEOUT_MS = 5000;
 
-function defaultDetect(): InitDetected {
+/** True only for a path that is there and is a directory (a symbolic link to
+ * one counts). Anything else, a regular file included, cannot hold a
+ * `settings.json`. */
+function existingDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The Claude Code directory and the `settings.json` inside it, or null when
+ * the directory does not exist. Shared by the full detection and by
+ * `--stop-hook-only`, which looks for nothing else. */
+function claudeSettingsLookup(): {
+  claudeHome: string;
+  claudeCodeSettingsPath: string | null;
+} {
   const claudeHome = claudeHomeDir();
   const settingsPath = join(claudeHome, "settings.json");
-  const claudeCodeSettingsPath = existsSync(claudeHome) ? settingsPath : null;
+  return {
+    claudeHome,
+    claudeCodeSettingsPath: existsSync(claudeHome) ? settingsPath : null,
+  };
+}
+
+function defaultDetect(): InitDetected {
+  const { claudeHome, claudeCodeSettingsPath } = claudeSettingsLookup();
   const which = spawnSync("which", ["gh"], {
     encoding: "utf8",
     // Not the caller's checkout: nothing in it is a candidate for `which`.
@@ -665,6 +788,9 @@ function sinkSectionNeedsFillIn(
   return Object.values(section ?? {}).some((v) => SCAFFOLD_PLACEHOLDERS.has(v));
 }
 
+/** The next steps of the full `init` path: it always handled `config.yml`, so
+ * the first line always reports it. The `--stop-hook-only` path never reads or
+ * writes the config and builds its own lines instead. */
 function buildNextSteps(
   sink: InitDefaultSink,
   configPath: string,
@@ -719,7 +845,7 @@ function readlinePrompter(): Prompter {
           .map((c, i) => `  ${i + 1}) ${c}${c === def ? " (default)" : ""}`)
           .join("\n");
         const prompt = `${question}\n${list}\nChoice [${def ?? choices[0]}]: `;
-        const raw = (await rl.question(prompt)).trim();
+        const raw = (await askOrEnd(rl, prompt)).trim();
         if (!raw) return def ?? choices[0];
         const asIdx = Number(raw);
         if (Number.isInteger(asIdx) && asIdx >= 1 && asIdx <= choices.length) {
@@ -738,7 +864,7 @@ function readlinePrompter(): Prompter {
       const rl = await loadReadline();
       try {
         const hint = def ? "Y/n" : "y/N";
-        const raw = (await rl.question(`${question} [${hint}]: `))
+        const raw = (await askOrEnd(rl, `${question} [${hint}]: `))
           .trim()
           .toLowerCase();
         if (!raw) return def;
@@ -752,10 +878,71 @@ function readlinePrompter(): Prompter {
   };
 }
 
-async function loadReadline(): Promise<{
+/** Fixed text (no path or file content in it), one line, and honest: both
+ * questions are asked before `init` writes anything. */
+const NO_ANSWER_MESSAGE =
+  `init: no answer came: stdin ended before a question was answered, so nothing was written. ` +
+  `Re-run with --yes (asks nothing: --sink or the detected sink, and no Stop-hook offer) ` +
+  `or --stop-hook-only (installs only the Claude Code Stop-hook), or answer the prompts on a terminal.`;
+
+/** Raised when a question can get no answer any more because stdin ended. */
+class InitNoAnswerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InitNoAnswerError";
+  }
+}
+
+/** The one question helper: it hands back the answer, or fails as soon as the
+ * interface closes.
+ *
+ * `rl.question` never settles when stdin ends: the promise stays pending, the
+ * event loop empties and Node exits 0, so `init` looked like it had finished
+ * its work while it had asked one question, got no answer and written nothing.
+ * The `close` event is the only signal that no answer can arrive, so the
+ * question races it. Whichever settles first wins, because closing the
+ * interface after an answer emits `close` too, and that must not turn an
+ * answered question into a failure.
+ *
+ * The two failures are not the same news. A question that fails on its own
+ * (an `AbortError`, which a terminal answers with Ctrl+C or Ctrl+D) says what
+ * the questioner did and keeps its own message; only a close that brings no
+ * error of its own means that input ended and no answer can arrive, which is
+ * what NO_ANSWER_MESSAGE is for. Both can land in one turn of the loop, so the
+ * close-based failure waits one turn: an error the question raised in that
+ * turn wins, an input that merely ended raises none and gets NO_ANSWER_MESSAGE
+ * when the turn is over. A pending `setImmediate` keeps the loop alive, so the
+ * process still cannot exit 0 on an unanswered question. */
+function askOrEnd(rl: ReadlineLike, question: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    rl.once("close", () => {
+      setImmediate(() => fail(new InitNoAnswerError(NO_ANSWER_MESSAGE)));
+    });
+    rl.question(question).then(
+      (answer) => {
+        if (settled) return;
+        settled = true;
+        resolve(answer);
+      },
+      (err: unknown) =>
+        fail(err instanceof Error ? err : new Error(String(err))),
+    );
+  });
+}
+
+type ReadlineLike = {
   question: (q: string) => Promise<string>;
   close: () => void;
-}> {
+  once: (event: "close", listener: () => void) => unknown;
+};
+
+async function loadReadline(): Promise<ReadlineLike> {
   const readline = await import("node:readline/promises");
   return readline.createInterface({
     input: process.stdin,

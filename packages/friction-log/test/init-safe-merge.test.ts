@@ -1486,3 +1486,363 @@ describe("init with a blank CLAUDE_HOME (real CLI)", () => {
     expect(existsSync(join(workDir, ".claude", "settings.json"))).toBe(false);
   }, 40_000);
 });
+
+/** Every init spawn below sets CLAUDE_HOME to a path inside the test's own
+ * workDir, so none of them can read or write the `~/.claude` of whoever runs
+ * the suite. The sentinels are what `init` must leave byte-identical when it
+ * gets no answer or handles only the Stop-hook. */
+const SENTINEL_CONFIG = "default_sink: linear # sentinel\n";
+const SENTINEL_SETTINGS = '{\n  "model": "sentinel"\n}\n';
+const INSTALLED_SETTINGS =
+  '{\n  "hooks": {\n    "Stop": [\n      {\n        "matcher": "",\n' +
+  '        "hooks": [\n' +
+  '          { "type": "command", "command": "friction-log scan --silent --stdin-payload" }\n' +
+  "        ]\n      }\n    ]\n  }\n}\n";
+
+type InitInput = NonNullable<Parameters<typeof runInit>[0]>;
+
+const initArgs = (configPath: string, args: string[]): string[] => [
+  "--import",
+  "tsx",
+  join(import.meta.dirname, "..", "src", "cli.ts"),
+  "init",
+  "--config",
+  configPath,
+  ...args,
+];
+
+describe("init when stdin ends before an answer (real CLI)", () => {
+  const PKG = join(import.meta.dirname, "..");
+  // readline runs in terminal mode only when its output is a TTY, and only
+  // there does it read a control byte of its own: forcing the flag on the
+  // child's stdout lets a pipe carry what a terminal user types as Ctrl+C or
+  // Ctrl+D. No file is involved, and nothing outside the test's own workDir is.
+  const FORCE_TTY = [
+    "--import",
+    "data:text/javascript,process.stdout.isTTY=true",
+  ];
+  const initCli = (args: string[], stdin: string, forcedTty = false) => {
+    const claudeHome = join(workDir, "claude");
+    mkdirSync(claudeHome);
+    const configPath = join(workDir, "config.yml");
+    const settingsPath = join(claudeHome, "settings.json");
+    writeFileSync(configPath, SENTINEL_CONFIG);
+    writeFileSync(settingsPath, SENTINEL_SETTINGS);
+    const nodeArgs = initArgs(configPath, args);
+    const r = spawnSync(
+      process.execPath,
+      forcedTty ? [...FORCE_TTY, ...nodeArgs] : nodeArgs,
+      {
+        cwd: PKG,
+        env: { ...process.env, CLAUDE_HOME: claudeHome },
+        encoding: "utf8",
+        timeout: 15_000,
+        input: stdin,
+      },
+    );
+    return { r, configPath, settingsPath };
+  };
+
+  // The last row is the trap of two questions on one pipe: the interface of
+  // the first consumes the whole input, so the second one ends with no answer.
+  const noAnswerCases: Array<[string, string[], string]> = [
+    ["with no flag", [], ""],
+    [
+      "with --install-stop-hook, which skips only the Stop-hook question",
+      ["--install-stop-hook"],
+      "",
+    ],
+    [
+      "with --sink, which skips only the sink question",
+      ["--sink", "markdown-file"],
+      "",
+    ],
+    [
+      "after one answer, when the piped input runs out before the second question",
+      [],
+      "1\n",
+    ],
+  ];
+
+  it.each(noAnswerCases)(
+    "%s: exit 1, one stderr line naming --yes and --stop-hook-only, nothing written",
+    (_name, args, stdin) => {
+      const { r, configPath, settingsPath } = initCli(args, stdin);
+      expect(r.status).toBe(1);
+      expect(r.stderr.trim().split("\n")).toHaveLength(1);
+      expect(r.stderr).toContain("no answer");
+      expect(r.stderr).toContain("nothing was written");
+      expect(r.stderr).toContain("--yes");
+      expect(r.stderr).toContain("--stop-hook-only");
+      expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+      expect(readFileSync(settingsPath, "utf8")).toBe(SENTINEL_SETTINGS);
+    },
+    40_000,
+  );
+
+  const answeredCases: Array<[string, string[], string, boolean]> = [
+    ["the sink question", ["--install-stop-hook"], "1\n", true],
+    ["the Stop-hook question", ["--sink", "markdown-file"], "n\n", false],
+  ];
+
+  it.each(answeredCases)(
+    "%s answered: init goes on with that answer and finishes with exit 0, so the close that follows an answer is not a failure",
+    (_name, args, stdin, hookInstalled) => {
+      const { r, configPath, settingsPath } = initCli(args, stdin);
+      expect(r.status).toBe(0);
+      expect(r.stderr).not.toContain("no answer");
+      expect(readFileSync(configPath, "utf8")).toContain("markdown-file");
+      expect(readFileSync(settingsPath, "utf8").includes(HOOK_CMD)).toBe(
+        hookInstalled,
+      );
+    },
+    40_000,
+  );
+
+  // A question that fails on its own is not one that got no answer: on Ctrl+C
+  // or Ctrl+D the question rejects with its own message, and the interface
+  // closes in the same turn. Only the close may be called an ended input, so
+  // the question's own error has to win the race, and the user must not be
+  // told that no answer came after they interrupted the prompt themselves.
+  const interruptedCases: Array<[string, string, string]> = [
+    ["Ctrl+C", "\u0003", "Aborted with Ctrl+C"],
+    ["Ctrl+D", "\u0004", "Aborted with Ctrl+D"],
+  ];
+
+  it.each(interruptedCases)(
+    "%s at the prompt: exit 1, one stderr line with the key's own message and no no-answer text, nothing written",
+    (_name, stdin, phrase) => {
+      const { r, configPath, settingsPath } = initCli([], stdin, true);
+      expect(r.status).toBe(1);
+      expect(r.stderr.trim().split("\n")).toHaveLength(1);
+      expect(r.stderr).toContain(phrase);
+      expect(r.stderr).not.toContain("no answer");
+      expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+      expect(readFileSync(settingsPath, "utf8")).toBe(SENTINEL_SETTINGS);
+    },
+    40_000,
+  );
+});
+
+describe("init --stop-hook-only", () => {
+  const savedClaudeHome = process.env.CLAUDE_HOME;
+  afterEach(() => {
+    if (savedClaudeHome === undefined) delete process.env.CLAUDE_HOME;
+    else process.env.CLAUDE_HOME = savedClaudeHome;
+  });
+
+  const setup = () => {
+    const claudeHome = join(workDir, "claude");
+    mkdirSync(claudeHome);
+    const settingsPath = join(claudeHome, "settings.json");
+    const configPath = join(workDir, "config.yml");
+    writeFileSync(settingsPath, SENTINEL_SETTINGS);
+    writeFileSync(configPath, SENTINEL_CONFIG);
+    process.env.CLAUDE_HOME = claudeHome;
+    return { configPath, settingsPath };
+  };
+
+  it("asks nothing, detects no sink, writes the hook and leaves config.yml byte-identical", async () => {
+    const { configPath, settingsPath } = setup();
+    const out = await runInit({ configPath, stopHookOnly: true });
+    expect(out.stopHookOnly).toBe(true);
+    expect(out.configWritten).toBe(false);
+    expect(out.configExistedBefore).toBeUndefined();
+    expect(out.defaultSink).toBeUndefined();
+    expect(out.stopHookWrittenTo).toBe(settingsPath);
+    expect(out.nextSteps.join("\n")).not.toContain("Configuration written");
+    expect(out.nextSteps.join("\n")).toContain("Stop-hook installed at");
+    expect(readFileSync(settingsPath, "utf8")).toContain(HOOK_CMD);
+    expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+  });
+
+  const refusedAlongside: Array<[string, InitInput]> = [
+    ["--sink", { sink: "linear" }],
+    [
+      "a sync-export path and origin",
+      { syncExport: { path: "/s/m.json", origin: "mac" } },
+    ],
+    [
+      "a sync-export option that asks for no block",
+      { syncExportRequested: true },
+    ],
+  ];
+
+  it.each(refusedAlongside)(
+    "refuses %s with --stop-hook-only and writes nothing",
+    async (_name, alongside) => {
+      const { configPath, settingsPath } = setup();
+      await expect(
+        runInit({ configPath, stopHookOnly: true, ...alongside }),
+      ).rejects.toThrow(/--stop-hook-only cannot be combined with/);
+      expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+      expect(readFileSync(settingsPath, "utf8")).toBe(SENTINEL_SETTINGS);
+    },
+  );
+});
+
+describe("init --stop-hook-only (real CLI)", () => {
+  const PKG = join(import.meta.dirname, "..");
+  const initCli = (
+    args: string[],
+    setup: {
+      claudeHome?: string;
+      createClaudeDir?: boolean;
+      settings?: string;
+      config?: string | null;
+    } = {},
+  ) => {
+    const claudeHome = setup.claudeHome ?? join(workDir, "claude");
+    if (setup.createClaudeDir !== false)
+      mkdirSync(claudeHome, { recursive: true });
+    if (setup.settings !== undefined) {
+      writeFileSync(join(claudeHome, "settings.json"), setup.settings);
+    }
+    const configPath = join(workDir, "config.yml");
+    if (setup.config !== null) {
+      writeFileSync(configPath, setup.config ?? SENTINEL_CONFIG);
+    }
+    const r = spawnSync(process.execPath, initArgs(configPath, args), {
+      cwd: PKG,
+      env: { ...process.env, CLAUDE_HOME: claudeHome },
+      encoding: "utf8",
+      timeout: 15_000,
+      // Closed, unanswered stdin in every row: a question here would end the
+      // run with exit 1 instead of the Stop-hook being handled.
+      input: "",
+    });
+    return { r, configPath, claudeHome };
+  };
+
+  it("installs the hook and says nothing about config.yml that it did not do", () => {
+    const { r, configPath, claudeHome } = initCli(["--stop-hook-only"], {
+      settings: SENTINEL_SETTINGS,
+    });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(claudeHome, "settings.json"), "utf8")).toContain(
+      HOOK_CMD,
+    );
+    expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+    expect(r.stdout).toContain("Stop-hook installed at");
+    expect(r.stdout).toContain("config.yml was not read or written");
+    expect(r.stdout).not.toContain("no change to");
+    expect(r.stdout).not.toContain("Configuration written");
+    expect(r.stdout).not.toContain("Default sink");
+  }, 40_000);
+
+  it("creates the settings.json of a Claude Code directory that has none yet", () => {
+    const { r, configPath, claudeHome } = initCli(["--stop-hook-only"]);
+    expect(r.status).toBe(0);
+    const settingsPath = join(claudeHome, "settings.json");
+    expect(existsSync(settingsPath)).toBe(true);
+    expect(readFileSync(settingsPath, "utf8")).toContain(HOOK_CMD);
+    expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+    expect(r.stdout).toContain("Stop-hook installed at");
+  }, 40_000);
+
+  it("exits 0 and keeps a settings.json that already has the hook", () => {
+    const { r, claudeHome } = initCli(["--stop-hook-only"], {
+      settings: INSTALLED_SETTINGS,
+    });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(claudeHome, "settings.json"), "utf8")).toBe(
+      INSTALLED_SETTINGS,
+    );
+    expect(r.stdout).toContain("already installed");
+  }, 40_000);
+
+  it("does not create a config.yml that is not there", () => {
+    const { r, configPath } = initCli(["--stop-hook-only"], {
+      settings: SENTINEL_SETTINGS,
+      config: null,
+    });
+    expect(r.status).toBe(0);
+    expect(existsSync(configPath)).toBe(false);
+  }, 40_000);
+
+  it("accepts --yes, which it would need no answer to honour either", () => {
+    const { r, claudeHome } = initCli(["--stop-hook-only", "--yes"], {
+      settings: SENTINEL_SETTINGS,
+    });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(claudeHome, "settings.json"), "utf8")).toContain(
+      HOOK_CMD,
+    );
+  }, 40_000);
+
+  it("refuses a Claude Code directory that does not exist", () => {
+    const claudeHome = join(workDir, "no-such-claude");
+    const { r } = initCli(["--stop-hook-only"], {
+      claudeHome,
+      createClaudeDir: false,
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(claudeHome);
+    expect(r.stderr).toContain("does not exist or is not a directory");
+    expect(r.stderr).toContain("CLAUDE_HOME");
+    expect(r.stderr).toContain("--stop-hook-only");
+    expect(existsSync(claudeHome)).toBe(false);
+  }, 40_000);
+
+  it("refuses a CLAUDE_HOME that is no directory with the same message", () => {
+    const notADirectory = join(workDir, "claude-home-is-a-file");
+    writeFileSync(notADirectory, "not a directory\n");
+    const { r, configPath } = initCli(["--stop-hook-only"], {
+      claudeHome: notADirectory,
+      createClaudeDir: false,
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(notADirectory);
+    expect(r.stderr).toContain("does not exist or is not a directory");
+    expect(r.stderr).toContain("CLAUDE_HOME");
+    expect(r.stderr).toContain("--stop-hook-only");
+    // Nothing is written while looking for the directory: neither the file
+    // that stands in its place nor the config it does not touch.
+    expect(readFileSync(notADirectory, "utf8")).toBe("not a directory\n");
+    expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+  }, 40_000);
+
+  // The full init path keeps its own report for the same CLAUDE_HOME: it wrote
+  // config.yml before it reached the hook, so its error is the second write
+  // that failed. --stop-hook-only writes no config, so it refuses up front.
+  it("keeps --install-stop-hook reporting the failed write for that CLAUDE_HOME", () => {
+    const notADirectory = join(workDir, "install-hook-home-is-a-file");
+    writeFileSync(notADirectory, "not a directory\n");
+    const { r, configPath } = initCli(
+      ["--yes", "--sink", "markdown-file", "--install-stop-hook"],
+      { claudeHome: notADirectory, createClaudeDir: false },
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("EEXIST");
+    expect(r.stderr).toContain(`${configPath} was already written`);
+    expect(r.stderr).toContain(
+      `${join(notADirectory, "settings.json")} was not written`,
+    );
+    expect(readFileSync(notADirectory, "utf8")).toBe("not a directory\n");
+  }, 40_000);
+
+  const refusedCases: Array<[string, string[]]> = [
+    ["--sink", ["--sink", "markdown-file"]],
+    ["--sync-export-peer", ["--sync-export-peer", "/s/peer.json"]],
+    ["--sync-export-path with an empty value", ["--sync-export-path", ""]],
+    ["--sync-export-origin with an empty value", ["--sync-export-origin", ""]],
+  ];
+
+  it.each(refusedCases)(
+    "refuses --stop-hook-only together with %s on stderr with exit 1",
+    (_name, extra) => {
+      const { r, configPath, claudeHome } = initCli(
+        ["--stop-hook-only", ...extra],
+        { settings: SENTINEL_SETTINGS },
+      );
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("--stop-hook-only cannot be combined with");
+      expect(r.stderr).toContain("--stop-hook-only");
+      expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+      expect(readFileSync(join(claudeHome, "settings.json"), "utf8")).toBe(
+        SENTINEL_SETTINGS,
+      );
+    },
+    40_000,
+  );
+});
