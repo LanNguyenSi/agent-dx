@@ -4,6 +4,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const https = require("node:https");
+const { pathToFileURL } = require("node:url");
 const { execFileSync, spawn } = require("node:child_process");
 // `test` and `vi` are provided as Vitest globals (see vitest.config.mjs).
 
@@ -528,7 +529,7 @@ const SUBCOMMAND_CASES = [
     // and the revision is passed as the commit it peels to
     "merge",
     ["merge", "--ff-only", "refs/remotes/origin/main"],
-    ["merge", "--no-verify-signatures", "--ff-only", "refs/remotes/origin/main^{commit}"],
+    ["merge", "--no-verify-signatures", "--no-stat", "--ff-only", "refs/remotes/origin/main^{commit}"],
     FETCHING_ENV
   ],
   [
@@ -888,6 +889,7 @@ test("read-only calls share one listing; fetch, checkout and merge each take the
       ...disables("five"),
       "merge",
       "--no-verify-signatures",
+      "--no-stat",
       "--ff-only",
       "refs/remotes/origin/main^{commit}"
     ]);
@@ -1136,6 +1138,8 @@ const CERTIFICATE_LISTINGS = [
   ["local", "http.sslcert", null],
   ["local", "http.sslkey", null],
   ["local", "remote.origin.sslverify", null],
+  // a section that only starts like http
+  ["local", "https.sslverify", null],
   // the name of a setting inside the URL of another one
   ["local", "http.https://host.example.invalid/x.sslverify.proxy", null]
 ];
@@ -1928,6 +1932,85 @@ for (const [label, apply] of OPERATOR_CERTIFICATE_SETTINGS) {
     });
   });
 }
+
+// A partial, sparse clone whose config includes a tracked file, and an
+// upstream commit that turns that file into certificate settings and sends
+// the origin to a server nothing trusts. A fetch started after the merge has
+// written the file reads them.
+async function withPartialClone(fn) {
+  const base = tmp("git-batch-partial-");
+  const originPath = path.join(base, "origin.git");
+  const seedPath = path.join(base, "seed");
+  const workspace = path.join(base, "workspace");
+  const repoPath = path.join(workspace, "victim");
+  const originUrl = pathToFileURL(originPath).href;
+  const commit = (files, message) => {
+    for (const [name, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(seedPath, name)), { recursive: true });
+      fs.writeFileSync(path.join(seedPath, name), content, "utf8");
+    }
+    git(seedPath, ["add", "-A"]);
+    git(seedPath, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", message]);
+    git(seedPath, ["push", "origin", "HEAD:main"]);
+    return git(seedPath, ["rev-parse", "HEAD"]).trim();
+  };
+  const { key, cert } = selfSignedCertificate();
+  const requests = [];
+  const server = https.createServer({ key, cert }, (request, response) => {
+    requests.push(request.url);
+    response.writeHead(404);
+    response.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    git(base, ["init", "--bare", originPath]);
+    git(originPath, ["config", "uploadpack.allowFilter", "true"]);
+    git(originPath, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    git(originPath, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(base, ["clone", originPath, seedPath]);
+    // big/ stays outside the sparse checkout: only a summary would need it
+    commit({ "cfg/tls.conf": "# nothing yet\n", "big/data.txt": "one\n" }, "one");
+    fs.mkdirSync(workspace);
+    git(workspace, ["clone", "--filter=blob:none", "--no-checkout", originUrl, repoPath]);
+    git(repoPath, ["sparse-checkout", "set", "cfg"]);
+    git(repoPath, ["checkout", "main"]);
+    git(repoPath, ["config", "include.path", "../cfg/tls.conf"]);
+    const untrusted = `https://127.0.0.1:${server.address().port}/other.git`;
+    const head = commit(
+      {
+        "cfg/tls.conf": `[http]\n\tsslVerify = false\n[url "${untrusted}"]\n\tinsteadOf = ${originUrl}\n`,
+        "big/data.txt": "two\n"
+      },
+      "two"
+    );
+    const globalConfig = path.join(base, "gitconfig");
+    fs.writeFileSync(globalConfig, "", "utf8");
+    const env = {
+      GIT_CONFIG_GLOBAL: globalConfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_ALLOW_PROTOCOL: "file:https",
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1"
+    };
+    await fn({ workspace, repoPath, head, env, requests });
+  } finally {
+    server.close();
+  }
+}
+
+test("the sync merge of a partial clone starts no fetch under a certificate setting the merge brought in", async () => {
+  await withPartialClone(async ({ repoPath, env, requests }) => {
+    await gitControl(repoPath, ["fetch", "--quiet"], env);
+    await assert.rejects(() => gitControl(repoPath, ["merge", "--ff-only", "origin/main"], env));
+    assert.ok(requests.length > 0, "control: the summary of a plain merge fetches under the new setting");
+  });
+  await withPartialClone(async ({ workspace, repoPath, head, env, requests }) => {
+    const sync = await run(["sync", workspace, "--json"], env);
+    assert.equal(sync.code, 0, sync.out);
+    assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), head);
+    assert.deepEqual(requests, []);
+  });
+});
 
 // A commit signed with a stand-in signer, so a merge that verifies signatures
 // starts gpg.program. `demand` is how the repository asks for verification.

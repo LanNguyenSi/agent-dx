@@ -1675,7 +1675,11 @@ const GIT_HARDENING_CONFIG = [
 
 // Options placed right after the subcommand: git parses the real command
 // line after branch.<name>.mergeOptions, so these win over both.
-const GIT_HARDENING_OPTIONS = new Map([["merge", ["--no-verify-signatures"]]]);
+// --no-stat: no summary after the merge, git-batch reads none. It needs the
+// changed blobs, which a partial clone fetches then, in a process that reads
+// the config again, after the merge has written its files: a tracked file the
+// config includes would apply without having been listed.
+const GIT_HARDENING_OPTIONS = new Map([["merge", ["--no-verify-signatures", "--no-stat"]]]);
 
 // Rewrites of the arguments after the subcommand. merge: every revision is
 // passed as "<rev>^{commit}". A remote-tracking ref can point at an annotated
