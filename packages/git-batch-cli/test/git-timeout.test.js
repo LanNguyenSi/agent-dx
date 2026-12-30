@@ -1651,6 +1651,59 @@ for (const [label, fetchName, localName, atLeast, below] of [
   });
 }
 
+// The time limit of a fetch, read from the one thing that shows it: when a
+// fetch that hangs is stopped, with a limit of 2 s. A script starts that fetch
+// and then makes local calls in a second repository; the stand-in git slows
+// some of them, which holds the loop. Each row: the case, the slowed calls
+// (leading words, seconds), the calls the script makes (ms after the fetch
+// started, arguments), and the window in ms after that start in which the
+// fetch has to be stopped. A lower end is the limit plus the time held.
+for (const [label, slowed, calls, atLeast, below] of [
+  ["one short hold", [["status --porcelain", 0.4]], [[0, ["status", "--porcelain"]]], 2400, 3400],
+  // the first call on a repository lists the hooks of its config first
+  ["a quick call whose hook listing is slow", [["config --list", 1]], [[0, ["status", "--porcelain"]]], 3000, 3900],
+  // the second call starts in the time granted for the first one
+  [
+    "a hold before the limit and a second one in the time granted for it",
+    [["status --porcelain", 1.5], ["rev-parse HEAD", 0.8]],
+    [[0, ["status", "--porcelain"]], [2500, ["rev-parse", "HEAD"]]],
+    4300,
+    5500
+  ]
+]) {
+  test(`a hanging fetch is stopped within its window after ${label}`, async () => {
+    const root = tmp("git-batch-local-window-");
+    const fetching = setupClonedRepo(root, "a-fetch");
+    const local = setupClonedRepo(root, "b-local");
+    const fetchPidFile = path.join(root, "fetch.pid");
+    cleanup.pidFiles.push(fetchPidFile);
+    const shim = gitShim(root, [
+      { repoPath: fetching.repoPath, words: "fetch", then: `echo $$ > "${fetchPidFile}"; exec sleep 60` },
+      ...slowed.map(([words, seconds]) => ({ repoPath: local.repoPath, words, then: `sleep ${seconds}` }))
+    ]);
+    const script = path.join(root, "timeline.js");
+    fs.writeFileSync(
+      script,
+      `const cli = require(${JSON.stringify(path.join(__dirname, "..", "src", "cli.js"))});
+const started = performance.now();
+cli
+  .runGitAsync(${JSON.stringify(fetching.repoPath)}, ["fetch", "--quiet"], { timeoutMs: 2000, allowFailure: true })
+  .then((result) => console.log(result.timedOut ? performance.now() - started : "not stopped"));
+for (const [at, args] of ${JSON.stringify(calls)}) {
+  setTimeout(() => cli.runGit(${JSON.stringify(local.repoPath)}, args), at);
+}
+`,
+      "utf8"
+    );
+    const result = await runChild([script], { env: shim.env }).done;
+    const stoppedAfter = Number.parseFloat(result.out);
+    assert.ok(
+      stoppedAfter >= atLeast && stoppedAfter < below,
+      `stopped after ${result.out.trim()} ms, expected ${atLeast} to ${below} ${result.err}`
+    );
+  });
+}
+
 test("a fetch whose git has ended is still stopped when something else keeps its output open", async () => {
   const root = tmp("git-batch-local-held-");
   const repo = setupClonedRepo(root, "a-hang");
