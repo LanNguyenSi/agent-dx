@@ -83,8 +83,8 @@ const fill = (unit: string, kb: number) =>
 const rows: Array<[string, () => Bundle, string]> = [
   [
     "a run of path characters",
-    () => doc("../z.ts:1\n\n" + fill("a", 200)),
-    "path-traversal-rejected",
+    () => doc("b.ts:1\n\n" + fill("a", 200)),
+    "missing-file",
   ],
   [
     "a backticked run of directories",
@@ -93,7 +93,7 @@ const rows: Array<[string, () => Bundle, string]> = [
   ],
   [
     "a run of path characters, prose references on",
-    () => prose("see line 9 of src/a.ts.\n\n" + fill("a", 120)),
+    () => prose("see line 9 of src/a.ts.\n\n" + fill("a", 160)),
     "out-of-bounds",
   ],
   ["a run of `[`", () => doc("[g](gone.md)\n\n" + fill("[", 180)), "gone.md"],
