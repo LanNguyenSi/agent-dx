@@ -7,6 +7,7 @@ import {
   signalNumberFromExitCode,
   wasSignalKilled,
 } from "../exec.js";
+import { callerCommandEnv } from "../git-env.js";
 import { truncationNote, nonZeroPassWarning } from "../pass-regex.js";
 import {
   acquireLock,
@@ -390,8 +391,7 @@ export interface RunSetupInput {
   preCommand?: string;
   /** `--env NAME=VALUE` overrides (unmerged), applied to the baseline
    * and every mutant's `--pre`/`-t` alike via the one `rt.execEnv` they
-   * both run through. Omitted or empty leaves `execCommand`'s own
-   * `process.env` default unchanged. */
+   * both run through, on top of `callerCommandEnv()`. */
   env?: Record<string, string>;
   /** Opt-in `--require-baseline-evidence <regex>`: when given, must match
    * the baseline's own stdout+stderr before this setup returns `ok` --
@@ -1013,7 +1013,9 @@ export async function openRunSetup(
       logDir,
       timeoutMs: input.timeoutMs,
       signal: controller.execController.signal,
-      ...(hasEnvOverrides ? { env: { ...process.env, ...input.env } } : {}),
+      // The one place that builds the environment of `--pre` and `-t`;
+      // `--env` comes last, so it wins.
+      env: { ...callerCommandEnv(), ...input.env },
     },
     ...(hasEnvOverrides ? { envOverrides: input.env } : {}),
     gitApplyTimeoutMs: input.gitApplyTimeoutMs,

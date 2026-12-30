@@ -56,6 +56,8 @@ Defaults when neither `--path` nor `--root` is given: `<parent of the main check
 
 The fetch has a fixed two-minute limit. `--setup` and `--smoke` have none; SIGINT and SIGTERM stop them.
 
+`--setup` and `--smoke` do not inherit the variables that select a repository (`GIT_DIR`, `GIT_INDEX_FILE` and the like), the ref-format variables or the pathspec switches, and they run with `GIT_TERMINAL_PROMPT=0`.
+
 ## Links
 
 Each link is a symlink at `<worktree>/<rel>` pointing at the absolute path `<main checkout>/<rel>`. A link entry must be relative, must not climb out with `..`, and must not be `.git` or below it; such an entry is a `link_invalid` refusal, before anything is created.

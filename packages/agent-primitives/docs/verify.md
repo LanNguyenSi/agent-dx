@@ -139,6 +139,11 @@ How a `-c` item resolves:
 - Identical command items collapse to one check, the same way a
   duplicated `-c` name does.
 
+A check's command inherits the caller's environment, including the variables
+that point git at another repository (`GIT_DIR`, `GIT_INDEX_FILE` and the
+like, as a git hook sets them). `probe` removes those from its `--pre` and
+`-t` commands (see [probe.md](probe.md)); `verify` does not.
+
 ## Repo preset
 
 `.agent-primitives.json` may carry a `verify` section that says which

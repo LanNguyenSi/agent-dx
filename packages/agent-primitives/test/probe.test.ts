@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, afterEach, vi } from "vitest";
 import {
   probe,
+  probePlan,
   type ProbeOptions,
   type ProbeResult,
 } from "../src/probe/index.js";
@@ -1654,6 +1655,183 @@ describe("probe(): --env reaches the baseline and the mutant run alike", () => {
     expect(result.status).toBe("inconclusive");
     expect(result.reason).toBe("baseline_failed");
     expect(result.test).toBeUndefined();
+  });
+});
+
+describe("probe(): the environment of the --pre/-t commands", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** Appends the whole environment the command got, one line per run. */
+  function recordEnvCommand(file: string): string {
+    return `node -e "require('node:fs').appendFileSync(process.argv[1], JSON.stringify(process.env) + '\\n')" ${JSON.stringify(file)}`;
+  }
+
+  /** One probe whose test command records its environment; returns the
+   * named variables as each of its two runs (baseline, mutant) saw them. */
+  async function seenByTheCommand(
+    repo: string,
+    names: string[],
+    env?: Record<string, string>,
+  ): Promise<Record<string, string | undefined>[]> {
+    useLockDir();
+    const record = path.join(makeTmpDir(), "env.jsonl");
+    await probe(
+      baseOptions(repo, {
+        testCommand: recordEnvCommand(record),
+        ...(env !== undefined ? { env } : {}),
+      }),
+    );
+    return fs
+      .readFileSync(record, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const seen = JSON.parse(line) as Record<string, string>;
+        return Object.fromEntries(names.map((name) => [name, seen[name]]));
+      });
+  }
+
+  it("drops the variables that point git elsewhere and keeps the caller's other ones", async () => {
+    const dropped = [
+      "GIT_DIR",
+      "GIT_WORK_TREE",
+      "GIT_COMMON_DIR",
+      "GIT_INDEX_FILE",
+      "GIT_OBJECT_DIRECTORY",
+      "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+      "GIT_NAMESPACE",
+      "GIT_PREFIX",
+      "GIT_REF_STORAGE_FORMAT",
+      "GIT_REFERENCE_BACKEND",
+      "GIT_QUARANTINE_PATH",
+    ];
+    const kept = {
+      GIT_AUTHOR_NAME: "author",
+      GIT_COMMITTER_EMAIL: "committer@example.com",
+      GIT_ALLOW_PROTOCOL: "file",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "probe.marker",
+      GIT_CONFIG_VALUE_0: "1",
+      GIT_CEILING_DIRECTORIES: "/nowhere",
+      GIT_SSH_COMMAND: "false",
+      GIT_ASKPASS: "false",
+      GIT_TRACE: "0",
+      GIT_GLOB_PATHSPECS: "0",
+      GIT_NOGLOB_PATHSPECS: "0",
+      GIT_ICASE_PATHSPECS: "0",
+      GIT_LITERAL_PATHSPECS: "1",
+    };
+    // Before the stubs, which would send this helper's own git astray.
+    const { repo } = initRepo();
+    for (const name of dropped) vi.stubEnv(name, "/nowhere/elsewhere");
+    for (const [name, value] of Object.entries(kept)) vi.stubEnv(name, value);
+    // Unset by the caller, so it stays unset.
+    vi.stubEnv("GIT_TERMINAL_PROMPT", undefined);
+
+    const runs = await seenByTheCommand(repo, [
+      ...dropped,
+      ...Object.keys(kept),
+      "GIT_TERMINAL_PROMPT",
+    ]);
+
+    const expected = {
+      ...Object.fromEntries(dropped.map((name) => [name, undefined])),
+      ...kept,
+      GIT_TERMINAL_PROMPT: undefined,
+    };
+    expect(runs).toEqual([expected, expected]);
+  });
+
+  it("applies --env afterwards, so it wins over the drop and over the caller's value", async () => {
+    const rows = [
+      // a dropped name the caller has too
+      { name: "GIT_DIR", ambient: "/ambient", flag: "/flag", seen: "/flag" },
+      // a dropped name only --env has
+      {
+        name: "GIT_WORK_TREE",
+        ambient: undefined,
+        flag: "/flag",
+        seen: "/flag",
+      },
+      {
+        name: "GIT_QUARANTINE_PATH",
+        ambient: "/ambient",
+        flag: "/flag",
+        seen: "/flag",
+      },
+      // a kept name both have
+      {
+        name: "GIT_AUTHOR_NAME",
+        ambient: "ambient",
+        flag: "flag",
+        seen: "flag",
+      },
+      // a dropped name --env does not mention
+      {
+        name: "GIT_INDEX_FILE",
+        ambient: "/ambient",
+        flag: undefined,
+        seen: undefined,
+      },
+    ];
+    const { repo } = initRepo();
+    for (const row of rows) vi.stubEnv(row.name, row.ambient);
+
+    const runs = await seenByTheCommand(
+      repo,
+      rows.map((row) => row.name),
+      Object.fromEntries(
+        rows.flatMap((row) =>
+          row.flag !== undefined ? [[row.name, row.flag]] : [],
+        ),
+      ),
+    );
+
+    const expected = Object.fromEntries(
+      rows.map((row) => [row.name, row.seen]),
+    );
+    expect(runs).toEqual([expected, expected]);
+  });
+
+  it("is the same for every baseline, mutant run, further plan command and the final rebuild", async () => {
+    useLockDir();
+    const { repo } = initRepo();
+    const record = path.join(makeTmpDir(), "runs.log");
+    const note = (who: string): string =>
+      `echo "${who} \${GIT_DIR-unset}" >> ${JSON.stringify(record)}`;
+    const mutant = {
+      file: "fixture.js",
+      line: 2,
+      form: "replace" as const,
+      replaceText: "  return false;",
+    };
+    vi.stubEnv("GIT_DIR", "/nowhere/.git");
+
+    await probePlan({
+      mutants: [mutant, { ...mutant, testCommand: note("own") }],
+      testCommand: note("test"),
+      preCommand: note("pre"),
+      isolation: "inplace",
+      expect: "fail",
+      cwd: repo,
+      logDir: makeTmpDir(),
+    });
+
+    expect(fs.readFileSync(record, "utf8").trim().split("\n")).toEqual([
+      // the two baselines
+      "pre unset",
+      "test unset",
+      "pre unset",
+      "own unset",
+      // the two mutant runs
+      "pre unset",
+      "test unset",
+      "pre unset",
+      "own unset",
+      // the rebuild after the last restore
+      "pre unset",
+    ]);
   });
 });
 

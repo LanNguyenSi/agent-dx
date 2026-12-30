@@ -760,6 +760,16 @@ describe("probe(): the calling environment does not choose the repository", () =
       workTreeToo: false,
     },
     {
+      // Fails the baseline when git in the command answers for `other`,
+      // or does not answer at all.
+      name: "worktree isolation, a -t that asks git for its own files",
+      isolation: "worktree" as const,
+      patch: false,
+      workTreeToo: false,
+      testCommand:
+        'test "$(git ls-files)" = "$(printf \'fixture.js\\nfixture.test.js\')" && node fixture.test.js',
+    },
+    {
       name: "worktree isolation, -p",
       isolation: "worktree" as const,
       patch: true,
@@ -773,7 +783,7 @@ describe("probe(): the calling environment does not choose the repository", () =
     },
   ])(
     "gives its own result and leaves the other repository alone ($name)",
-    async ({ isolation, patch, workTreeToo }) => {
+    async ({ isolation, patch, workTreeToo, testCommand }) => {
       useLockDir();
       const base = makeTmpDir();
       const own = path.join(base, "own");
@@ -802,6 +812,7 @@ describe("probe(): the calling environment does not choose the repository", () =
       const result = await probe(
         baseOptions(own, {
           isolation,
+          ...(testCommand !== undefined ? { testCommand } : undefined),
           ...(patch
             ? { form: "patch", patchPath, line: undefined }
             : undefined),

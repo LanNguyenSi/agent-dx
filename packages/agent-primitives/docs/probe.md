@@ -504,9 +504,34 @@ variables that select a repository (`GIT_DIR`, `GIT_WORK_TREE`,
 `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
 `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, `GIT_PREFIX`), the
 ref-format variables and the pathspec switches are not passed to it;
-`GIT_CONFIG_*` is. The commands given with `--pre` and `-t` keep the
-caller's environment, so a git call inside one of them still follows these
-variables, also when it runs in the isolation copy.
+`GIT_CONFIG_*` is.
+
+The commands given with `--pre` and `-t` get the caller's environment
+without the repository-selection variables above, the ref-format variables
+(`GIT_REF_STORAGE_FORMAT`, `GIT_REFERENCE_BACKEND`) and
+`GIT_QUARANTINE_PATH`, so git inside them looks for its repository from the
+directory they run in; under `-i worktree`, that is in the isolation copy.
+Every other variable is kept, among them the identity variables,
+`GIT_ALLOW_PROTOCOL`, `GIT_CONFIG_*`, `GIT_CEILING_DIRECTORIES` and the
+ssh, askpass, trace and pathspec variables. `--env` is applied afterwards
+and wins, so it is the way to hand a dropped variable to these commands
+(`--env GIT_DIR=<path>`). Under `-i worktree`, an `--env` value that names
+a path under the repository root is refused (see below): handing over the
+repository's own git directory or index takes `-i inplace`.
+
+Inside a git hook this changes what those commands see. `git commit -a`
+and `git commit <paths>` name a temporary index to their commit hook in
+`GIT_INDEX_FILE`. The commands no longer get it, so git inside them reads
+the repository's own index (under `-i worktree` the copy's, where nothing
+is staged), and `git diff --cached` there does not list what is being
+committed. `-i inplace --env GIT_INDEX_FILE="$GIT_INDEX_FILE"` in the hook
+restores that. In a receive hook, git inside them no longer sees the objects
+still in quarantine.
+
+`verify` checks still inherit the caller's environment, these variables
+included (see [verify.md](verify.md)). `worktree create --setup` and
+`--smoke` run without the repository-selection, ref-format and pathspec
+variables (see [worktree.md](worktree.md)).
 
 `-i worktree` is the default: `--file` is mutated in a detached git
 worktree, never in the working tree itself. Every git invocation this
@@ -1900,7 +1925,9 @@ itself did not apply.
 
 `--env NAME=VALUE` (repeatable) sets an environment variable for both
 `--pre` and `-t`, in both the baseline and the mutant run (they share one
-merged environment, `process.env` plus every `--env` given): the
+environment: the caller's, without the variables named under
+[Isolation](#isolation--i-worktree---i-inplace), plus every `--env` given,
+which wins): the
 alternative -- smuggling `HOME=<dir> npx vitest ...` into `-t` itself,
 needed whenever the suite under test requires an isolated environment
 variable the caller cannot otherwise set for a plain shell command --
