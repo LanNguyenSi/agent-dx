@@ -1076,6 +1076,10 @@ test("parseArgs: single-dash values, command names and the equals form stay valu
     ["--exclude", "-old", "exclude", ["-old"]],
     ["--only", "-sandbox", "only", ["-sandbox"]],
     ["--only", "list", "only", ["list"]],
+    // only a leading "--" or exactly "-h" is an option
+    ["--only", "-helper", "only", ["-helper"]],
+    ["--only", "repo-h", "only", ["repo-h"]],
+    ["--only", "my--repo", "only", ["my--repo"]],
     ["--protected", "-old", "protectedBranches", ["-old"]],
     ["--root", "-old", "root", path.resolve("-old")],
     ["--root", "list", "root", path.resolve("list")]
