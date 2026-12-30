@@ -1513,20 +1513,33 @@ const initArgs = (configPath: string, args: string[]): string[] => [
 
 describe("init when stdin ends before an answer (real CLI)", () => {
   const PKG = join(import.meta.dirname, "..");
-  const initCli = (args: string[], stdin: string) => {
+  // readline runs in terminal mode only when its output is a TTY, and only
+  // there does it read a control byte of its own: forcing the flag on the
+  // child's stdout lets a pipe carry what a terminal user types as Ctrl+C or
+  // Ctrl+D. No file is involved, and nothing outside the test's own workDir is.
+  const FORCE_TTY = [
+    "--import",
+    "data:text/javascript,process.stdout.isTTY=true",
+  ];
+  const initCli = (args: string[], stdin: string, forcedTty = false) => {
     const claudeHome = join(workDir, "claude");
     mkdirSync(claudeHome);
     const configPath = join(workDir, "config.yml");
     const settingsPath = join(claudeHome, "settings.json");
     writeFileSync(configPath, SENTINEL_CONFIG);
     writeFileSync(settingsPath, SENTINEL_SETTINGS);
-    const r = spawnSync(process.execPath, initArgs(configPath, args), {
-      cwd: PKG,
-      env: { ...process.env, CLAUDE_HOME: claudeHome },
-      encoding: "utf8",
-      timeout: 15_000,
-      input: stdin,
-    });
+    const nodeArgs = initArgs(configPath, args);
+    const r = spawnSync(
+      process.execPath,
+      forcedTty ? [...FORCE_TTY, ...nodeArgs] : nodeArgs,
+      {
+        cwd: PKG,
+        env: { ...process.env, CLAUDE_HOME: claudeHome },
+        encoding: "utf8",
+        timeout: 15_000,
+        input: stdin,
+      },
+    );
     return { r, configPath, settingsPath };
   };
 
@@ -1582,6 +1595,30 @@ describe("init when stdin ends before an answer (real CLI)", () => {
       expect(readFileSync(settingsPath, "utf8").includes(HOOK_CMD)).toBe(
         hookInstalled,
       );
+    },
+    40_000,
+  );
+
+  // A question that fails on its own is not one that got no answer: on Ctrl+C
+  // or Ctrl+D the question rejects with its own message, and the interface
+  // closes in the same turn. Only the close may be called an ended input, so
+  // the question's own error has to win the race, and the user must not be
+  // told that no answer came after they interrupted the prompt themselves.
+  const interruptedCases: Array<[string, string, string]> = [
+    ["Ctrl+C", "\u0003", "Aborted with Ctrl+C"],
+    ["Ctrl+D", "\u0004", "Aborted with Ctrl+D"],
+  ];
+
+  it.each(interruptedCases)(
+    "%s at the prompt: exit 1, one stderr line with the key's own message and no no-answer text, nothing written",
+    (_name, stdin, phrase) => {
+      const { r, configPath, settingsPath } = initCli([], stdin, true);
+      expect(r.status).toBe(1);
+      expect(r.stderr.trim().split("\n")).toHaveLength(1);
+      expect(r.stderr).toContain(phrase);
+      expect(r.stderr).not.toContain("no answer");
+      expect(readFileSync(configPath, "utf8")).toBe(SENTINEL_CONFIG);
+      expect(readFileSync(settingsPath, "utf8")).toBe(SENTINEL_SETTINGS);
     },
     40_000,
   );
@@ -1741,7 +1778,7 @@ describe("init --stop-hook-only (real CLI)", () => {
     });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(claudeHome);
-    expect(r.stderr).toContain("does not exist");
+    expect(r.stderr).toContain("does not exist or is not a directory");
     expect(r.stderr).toContain("CLAUDE_HOME");
     expect(r.stderr).toContain("--stop-hook-only");
     expect(existsSync(claudeHome)).toBe(false);
@@ -1756,7 +1793,7 @@ describe("init --stop-hook-only (real CLI)", () => {
     });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(notADirectory);
-    expect(r.stderr).toContain("does not exist");
+    expect(r.stderr).toContain("does not exist or is not a directory");
     expect(r.stderr).toContain("CLAUDE_HOME");
     expect(r.stderr).toContain("--stop-hook-only");
     // Nothing is written while looking for the directory: neither the file

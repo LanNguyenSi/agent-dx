@@ -40,7 +40,9 @@ describe("help texts describe what the commands do", () => {
       expect(help).toContain(
         "Install only the Claude Code Stop-hook: asks nothing, detects no sink, neither reads nor writes config.yml",
       );
-      expect(help).toContain("Refused with --sink or a --sync-export option");
+      expect(help).toContain(
+        "Refused with --sink or any --sync-export option, also one given an empty value",
+      );
       expect(help).toContain(
         "Without --yes init asks, and when input ends before an answer it exits 1 saying that no answer came and nothing was written",
       );

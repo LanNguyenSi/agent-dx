@@ -247,14 +247,16 @@ async function runStopHookOnly(
     );
   }
   const { claudeHome, claudeCodeSettingsPath } = claudeSettingsLookup();
-  // A path that exists but is no directory (a regular file at `CLAUDE_HOME`)
-  // is refused with the same message: its `settings.json` could only be
-  // reached by turning that path into a directory, which the write cannot do
-  // and would report as a raw `EEXIST` from `mkdir`. The full `init` path keeps
-  // reporting that as a failed write, since there the config write came first.
+  // One condition, two causes: the path is absent, or it is there but no
+  // directory (a regular file at `CLAUDE_HOME`). Both are refused with the same
+  // message, which therefore names both: in the second case the `settings.json`
+  // could only be reached by turning that path into a directory, which the
+  // write cannot do and would report as a raw `EEXIST` from `mkdir`. The full
+  // `init` path keeps reporting that as a failed write, since there the config
+  // write came first.
   if (claudeCodeSettingsPath === null || !existingDirectory(claudeHome)) {
     throw new Error(
-      `init: --stop-hook-only needs the Claude Code directory ${sanitizeForTerminalLine(claudeHome)}, which does not exist. ` +
+      `init: --stop-hook-only needs the Claude Code directory ${sanitizeForTerminalLine(claudeHome)}, which does not exist or is not a directory. ` +
         `It is looked up under CLAUDE_HOME (default ~/.claude): create it or set CLAUDE_HOME, then re-run "init --stop-hook-only". Nothing was written.`,
     );
   }
