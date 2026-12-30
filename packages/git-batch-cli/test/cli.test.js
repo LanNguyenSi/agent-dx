@@ -1045,6 +1045,143 @@ test("parseArgs --concurrency rejects 0, negatives and non-numeric values", () =
   );
 });
 
+const VALUE_OPTIONS = ["--root", "--protected", "--only", "--exclude", "--concurrency", "--git-timeout"];
+
+// The regression: `--exclude --only x` used to read "--only" as the value of
+// `--exclude` and then failed later, or ran with a filter nobody asked for.
+// No existing row covers a value option followed by another option.
+test("parseArgs: a value option followed by another option has no value (table)", () => {
+  for (const option of VALUE_OPTIONS) {
+    for (const next of ["--only", "--root=x", "--", "-h"]) {
+      assert.throws(
+        () => parseArgs(["sync", "/tmp/ws", option, next]),
+        (error) => error.message === `Missing value for ${option}`,
+        `${option} ${next}`
+      );
+    }
+    // nothing at all after the option: the error it always gave
+    assert.throws(
+      () => parseArgs(["sync", "/tmp/ws", option]),
+      (error) => error.message === `Missing value for ${option}`,
+      option
+    );
+  }
+});
+
+// The other side of the same rule: a token with a single dash and a command
+// name are values, and the `--option=<value>` form takes anything, so the
+// value parsers still see them.
+test("parseArgs: single-dash values, command names and the equals form stay values (table)", () => {
+  for (const [option, value, field, expected] of [
+    ["--exclude", "-old", "exclude", ["-old"]],
+    ["--only", "-sandbox", "only", ["-sandbox"]],
+    ["--only", "list", "only", ["list"]],
+    // only a leading "--" or exactly "-h" is an option
+    ["--only", "-helper", "only", ["-helper"]],
+    ["--only", "repo-h", "only", ["repo-h"]],
+    ["--only", "my--repo", "only", ["my--repo"]],
+    ["--protected", "-old", "protectedBranches", ["-old"]],
+    ["--root", "-old", "root", path.resolve("-old")],
+    ["--root", "list", "root", path.resolve("list")]
+  ]) {
+    const parsed = parseArgs(["list", option, value]);
+    if (Array.isArray(expected)) {
+      assert.deepEqual(parsed[field], expected, `${option} ${value}`);
+    } else {
+      assert.equal(parsed[field], expected, `${option} ${value}`);
+    }
+  }
+
+  for (const [option, value, field, expected] of [
+    ["--root", "--x", "root", path.resolve("--x")],
+    ["--root", "-h", "root", path.resolve("-h")],
+    ["--protected", "--x", "protectedBranches", ["--x"]],
+    ["--protected", "-h", "protectedBranches", ["-h"]],
+    ["--only", "--x", "only", ["--x"]],
+    ["--only", "-h", "only", ["-h"]],
+    ["--exclude", "--x", "exclude", ["--x"]],
+    ["--exclude", "-h", "exclude", ["-h"]]
+  ]) {
+    const parsed = parseArgs(["list", `${option}=${value}`]);
+    const label = `${option}=${value}`;
+    if (Array.isArray(expected)) {
+      assert.deepEqual(parsed[field], expected, label);
+    } else {
+      assert.equal(parsed[field], expected, label);
+    }
+  }
+
+  // a single dash reaches the value parsers, so the error stays "Invalid
+  // value" instead of becoming "Missing value"
+  for (const [tokens, option, value] of [
+    [["--concurrency", "-1"], "--concurrency", "-1"],
+    [["--git-timeout", "-1"], "--git-timeout", "-1"],
+    [["--concurrency=-1"], "--concurrency", "-1"],
+    [["--git-timeout=-1"], "--git-timeout", "-1"],
+    [["--concurrency=--x"], "--concurrency", "--x"],
+    [["--git-timeout=-h"], "--git-timeout", "-h"]
+  ]) {
+    assert.throws(
+      () => parseArgs(["sync", "/tmp/ws", ...tokens]),
+      (error) => error.message === `Invalid value for ${option}: ${value}`,
+      tokens.join(" ")
+    );
+  }
+});
+
+// The same rule where an automation sees it: the message on stderr, the exit
+// code of a usage error, and a workspace that no command touched. The rows
+// that only pass an unknown flag cannot catch this: that message is different.
+test("a value option followed by another option is a usage error and runs nothing (table)", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-missing-value-")));
+  const root = path.join(base, "ws");
+  for (const name of ["probe-repo", "list-repo"]) {
+    fs.mkdirSync(path.join(root, name), { recursive: true });
+    git(base, ["init", path.join(root, name)]);
+  }
+  const both = ["list-repo", "probe-repo"].map((name) => `${name}: ${path.join(root, name)}`);
+  const none = ["No git repositories found on this level."];
+
+  for (const option of VALUE_OPTIONS) {
+    for (const next of ["--only", "--json", "-h"]) {
+      const argv = ["fetch", root, option, next];
+      const label = argv.join(" ");
+      const run = runBin(argv);
+      assert.equal(run.status, 1, `${label}: ${run.stdout}${run.stderr}`);
+      assert.ok(run.stderr.includes(`Missing value for ${option}`), `${label}: ${run.stderr}`);
+      // nothing scanned, so nothing was listed or fetched
+      assert.equal(run.stdout, "", `${label}: ${run.stdout}`);
+    }
+  }
+
+  // a single dash and a command name stay values, so the run is a normal one
+  for (const [tokens, expected] of [
+    [["--exclude", "-old"], both],
+    [["--only", "list"], [`list-repo: ${path.join(root, "list-repo")}`]],
+    [["--only", "-sandbox"], none],
+    [["--exclude=--x"], both],
+    [["--only=-h"], none],
+    [["--protected=-h"], both]
+  ]) {
+    const argv = ["list", root, ...tokens];
+    const label = argv.join(" ");
+    const run = runBin(argv);
+    assert.equal(run.status, 0, `${label}: ${run.stdout}${run.stderr}`);
+    assert.deepEqual(run.stdout.split("\n").filter(Boolean), expected, label);
+  }
+
+  // a single dash still reaches the value parsers
+  for (const option of ["--concurrency", "--git-timeout"]) {
+    const argv = ["fetch", root, option, "-1"];
+    const label = argv.join(" ");
+    const run = runBin(argv);
+    assert.equal(run.status, 1, `${label}: ${run.stdout}${run.stderr}`);
+    assert.ok(run.stderr.includes(`Invalid value for ${option}`), `${label}: ${run.stderr}`);
+    assert.ok(!run.stderr.includes("Missing value"), `${label}: ${run.stderr}`);
+    assert.equal(run.stdout, "", `${label}: ${run.stdout}`);
+  }
+});
+
 test("--concurrency reaches the pool through main", async () => {
   const { root } = setupFiveRepos("git-batch-main-concurrency-");
   const tracker = makeTracker();
