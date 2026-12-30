@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const { execFileSync, spawn } = require("node:child_process");
 
 const DEFAULT_PROTECTED_BRANCHES = [
@@ -13,7 +14,7 @@ const DEFAULT_PROTECTED_BRANCHES = [
   "trunk"
 ];
 const DEFAULT_FETCH_CONCURRENCY = 8;
-// Seconds a network git call (a fetch) may run; 0 turns the limit off.
+// Seconds one git fetch or one local git call may run; 0 turns the limit off.
 const DEFAULT_GIT_TIMEOUT_SECONDS = 120;
 // setTimeout takes at most 2^31 - 1 ms; a larger delay fires at once. This is
 // the largest whole number of seconds below that.
@@ -24,6 +25,13 @@ const MIB = 1024 * 1024;
 const GIT_MAX_BUFFER = 64 * MIB;
 const HOOK_LISTING_MAX_BUFFER = 1 * MIB;
 const gitLimits = { maxBuffer: GIT_MAX_BUFFER };
+// One run of a command: the time limit of its git calls, and the repositories
+// whose local git call was stopped at it (path to the GitTimeoutError).
+const gitRuns = new AsyncLocalStorage();
+// Milliseconds that runGit, the only synchronous start of git, has held the
+// event loop of this process, summed over all calls. Nothing of a running
+// fetch is read meanwhile, so none of it counts against its time limit.
+let heldMs = 0;
 // The installed tool's version is the package version, read from the
 // package.json next to src/, not the commit of any checkout.
 const PACKAGE_VERSION = JSON.parse(
@@ -351,14 +359,18 @@ function parseGitTimeout(value) {
   return numeric;
 }
 
-// Milliseconds for the network calls of one run. A caller that passes no
+// Milliseconds for the git calls of one run. A caller that passes no
 // gitTimeout (the library entry points) gets the default.
-function gitTimeoutMs(options) {
+function gitTimeoutMs(options = {}) {
   const seconds =
     Number.isInteger(options.gitTimeout) && options.gitTimeout >= 0
       ? options.gitTimeout
       : DEFAULT_GIT_TIMEOUT_SECONDS;
   return seconds * 1000;
+}
+
+function inGitRun(options, work) {
+  return gitRuns.run({ timeoutMs: gitTimeoutMs(options), stopped: new Map() }, work);
 }
 
 // The next token is the value, unless it is itself an option: `--exclude
@@ -427,10 +439,13 @@ function helpText() {
     "  --fetch                   (status) Run git fetch --quiet per repo first",
     "  --concurrency <n>         Repositories fetched in parallel by sync, fetch and",
     "                            status --fetch (default 8)",
-    "  --git-timeout <s>         Seconds one git fetch may run in sync, fetch and",
-    "                            status --fetch before it is stopped (default 120,",
-    "                            0 = no limit; a limited git has no terminal, so ssh",
-    "                            cannot prompt)",
+    "  --git-timeout <s>         Seconds one git fetch or one local git call may run",
+    "                            before it is stopped (default 120, 0 = no limit);",
+    "                            a fetch does not count the time of local calls;",
+    "                            checkout and merge have none. A limited fetch has no",
+    "                            terminal, so ssh cannot prompt. A git stuck in",
+    "                            uninterruptible I/O (dead network mount) cannot be",
+    "                            stopped",
     "  --help                    Show this help",
     "  --version                 Print the package version from package.json",
     "                            and exit 0; it names the package version,",
@@ -623,6 +638,10 @@ function validateFilterPatterns(values, optionName) {
 }
 
 async function runStatus(repos, options) {
+  return inGitRun(options, () => statusRows(repos, options));
+}
+
+async function statusRows(repos, options) {
   const context = createRunContext();
   // A skipped entry has no git common dir and runs no fetch, so it is kept out
   // of the shared fetch entirely: it cannot own one for a sibling.
@@ -692,7 +711,14 @@ async function fetchReposQuiet(repos, options, context = createRunContext()) {
     // collection below reports it as that repository's error. A refusal of
     // the network calls only (networkOnly) would be lost there, so the error
     // itself is kept.
-    const fetched = await entry.promise.catch((error) => (error.networkOnly ? error : false));
+    const fetched = await entry.promise.catch((error) => {
+      if (error.networkOnly) {
+        return error;
+      }
+      // the owner stopped in a local call: a linked worktree can still read
+      // its own status, so its row carries the reason
+      return error.reason === "timeout" ? "timeout" : false;
+    });
     // false: no failure; "timeout" or true: the fetch failed; an Error: refused
     if (fetched instanceof Error) {
       fetchFailures.set(repo.path, fetched);
@@ -906,6 +932,10 @@ async function fetchRepoQuiet(repoPath, options = {}) {
 }
 
 function runBranches(repos, options) {
+  return inGitRun(options, () => branchRows(repos, options));
+}
+
+function branchRows(repos, options) {
   return repos.map((repo) => {
     if (isSkippedRepo(repo)) {
       return skippedRepoRow(repo);
@@ -929,6 +959,10 @@ function runBranches(repos, options) {
 }
 
 async function runFetch(repos, options) {
+  return inGitRun(options, () => fetchRows(repos, options));
+}
+
+async function fetchRows(repos, options) {
   const context = createRunContext();
   return runParallelLimit(repos, normalizeFetchConcurrency(options.fetchConcurrency), async (repo) => {
     // Checked before the shared-fetch context is touched, so a skipped entry
@@ -962,6 +996,10 @@ function runList(repos) {
 }
 
 function runDirty(repos, options) {
+  return inGitRun(options, () => dirtyRows(repos));
+}
+
+function dirtyRows(repos) {
   return repos
     .map((repo) => {
       if (isSkippedRepo(repo)) {
@@ -1008,6 +1046,10 @@ function runDirty(repos, options) {
 // no merge or checkout of git-batch writes such a file while a hook-capable
 // git call of another repository, or one of its children, is running.
 async function runSync(repos, options) {
+  return inGitRun(options, () => syncRows(repos, options));
+}
+
+async function syncRows(repos, options) {
   const context = createRunContext();
   const fetched = await runParallelLimit(
     repos,
@@ -1474,13 +1516,20 @@ function createRunContext() {
 }
 
 // Realpath of the git common dir: linked worktrees of one repository share
-// it (and so the ref store). Falls back to the repo path when git cannot say.
+// it (and so the ref store). Falls back to the repo path when git cannot say,
+// a call stopped at its time limit included: for the caller that runs outside
+// a try, where one repository must not reject the whole run.
 function resolveCommonDir(repoPath, context) {
-  return resolveGitLocation(repoPath, context).commonDir;
+  try {
+    return resolveGitLocation(repoPath, context).commonDir;
+  } catch (error) {
+    return repoPath;
+  }
 }
 
 // One rev-parse call for the git dir and the common dir, cached per repo path
-// in the run context. gitDir is null when git cannot say.
+// in the run context. gitDir is null when git cannot say. A call stopped at
+// its time limit throws instead: it says nothing about the repository.
 function resolveGitLocation(repoPath, context) {
   if (context.locations.has(repoPath)) {
     return context.locations.get(repoPath);
@@ -1498,6 +1547,9 @@ function resolveGitLocation(repoPath, context) {
       };
     }
   } catch (error) {
+    if (error instanceof GitTimeoutError) {
+      throw error;
+    }
     location = { gitDir: null, commonDir: repoPath };
   }
   context.locations.set(repoPath, location);
@@ -1509,7 +1561,9 @@ function resolveGitLocation(repoPath, context) {
 // wait for its outcome, so their checkout/merge happens after the fetch and
 // a failed fetch fails them too.
 async function executeSharedGitCommand(repo, args, options, result, context) {
-  const key = `${resolveCommonDir(repo.path, context)}\0${args.join(" ")}`;
+  // not resolveCommonDir: a timeout is this repository's error, also in a dry
+  // run that starts no other git call
+  const key = `${resolveGitLocation(repo.path, context).commonDir}\0${args.join(" ")}`;
   const existing = context.shared.get(key);
   if (!existing) {
     const entry = { owner: repo.name, promise: null };
@@ -1868,6 +1922,10 @@ function readHookListing(repoPath, fetching = false) {
     // signal both throw, and neither reads as "no hooks".
     listing = runGit(repoPath, HOOK_LISTING_ARGS, { hookListing: true });
   } catch (error) {
+    // no refusal: the row keeps the reason
+    if (error instanceof GitTimeoutError) {
+      throw error;
+    }
     throw refuse(`cannot list the hooks its config defines (${listingFailure(error)})`);
   }
   return parseHookListing(listing.stdout, refuse, fetching);
@@ -1924,6 +1982,11 @@ const DROPPED_GIT_ENV_VARS = [
 ];
 
 function hardenedGit(repoPath, args, extraOptions) {
+  // A repository that had a local call stopped is not asked again in this run.
+  const stopped = gitRuns.getStore()?.stopped.get(path.resolve(repoPath));
+  if (stopped) {
+    throw stopped;
+  }
   const [subcommand, ...rest] = args;
   // The listing call itself defines nothing to switch off by name.
   const hookNames = extraOptions.hookListing ? [] : hookNamesForCall(repoPath, subcommand);
@@ -1979,9 +2042,16 @@ function hardenedGit(repoPath, args, extraOptions) {
   };
 }
 
+// The only synchronous start of git. Every call has the time limit of the run
+// (the default outside a run) and SIGKILL at it; a stopped call throws a
+// GitTimeoutError, with allowFailure too. git gets no process group of its own
+// here, so a program it started can survive the kill.
 function runGit(repoPath, args, extraOptions = {}) {
+  const run = gitRuns.getStore();
+  const timeoutMs = run ? run.timeoutMs : gitTimeoutMs();
   // Outside the try: a refusal must reach the caller even with allowFailure.
   const hardened = hardenedGit(repoPath, args, extraOptions);
+  const calledAt = performance.now();
   try {
     const stdout = execFileSync("git", hardened.args, {
       cwd: hardened.cwd,
@@ -1989,7 +2059,9 @@ function runGit(repoPath, args, extraOptions = {}) {
       // the hook listing is parsed as bytes
       encoding: extraOptions.hookListing ? "buffer" : "utf8",
       maxBuffer: extraOptions.hookListing ? HOOK_LISTING_MAX_BUFFER : gitLimits.maxBuffer,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: timeoutMs,
+      killSignal: "SIGKILL"
     });
 
     return {
@@ -1998,6 +2070,12 @@ function runGit(repoPath, args, extraOptions = {}) {
       stderr: ""
     };
   } catch (error) {
+    if (error.code === "ETIMEDOUT") {
+      // before allowFailure: a cut-off call must not read as an answer
+      const timeout = new GitTimeoutError(repoPath, args, timeoutMs);
+      run?.stopped.set(path.resolve(repoPath), timeout);
+      throw timeout;
+    }
     if (error.code === "ENOBUFS") {
       // Cut-off output is neither a result nor a git failure, with or without
       // allowFailure: say what happened instead of passing on its first bytes.
@@ -2019,6 +2097,8 @@ function runGit(repoPath, args, extraOptions = {}) {
     const stdout = error.stdout ? String(error.stdout).trim() : "";
     throw new Error(stderr || stdout || `git ${args.join(" ")} failed`, { cause: error });
   } finally {
+    // a call that throws held the loop as long as one that returns
+    heldMs += performance.now() - calledAt;
     afterGitCall(repoPath, args);
   }
 }
@@ -2063,7 +2143,9 @@ function killGroup(child) {
 }
 
 function trackGroup(child) {
-  if (liveGroups.size === 0) {
+  // not the group set: the handlers can still be installed with no group left
+  // (untrackGroup), and there is exactly one set of them
+  if (signalListeners.size === 0) {
     for (const signal of INTERRUPT_SIGNALS) {
       const listener = () => {
         for (const live of liveGroups) {
@@ -2090,11 +2172,26 @@ function trackGroup(child) {
   liveGroups.add(child);
 }
 
-function untrackGroup(child) {
+// done() settles the call of this group. A signal that arrived while a
+// synchronous git call held the event loop is delivered only when the loop
+// polls again, and removing the handlers before that drops it: the run would
+// go on. So the handlers of the last group are removed after the next poll,
+// unless a group is live by then, and its call settles after that. Two
+// setImmediate steps: the first can run in a turn whose poll is already over.
+function untrackGroup(child, done) {
   liveGroups.delete(child);
-  if (liveGroups.size === 0) {
-    removeSignalListeners();
+  if (liveGroups.size > 0) {
+    done();
+    return;
   }
+  setImmediate(() =>
+    setImmediate(() => {
+      if (liveGroups.size === 0) {
+        removeSignalListeners();
+      }
+      done();
+    })
+  );
 }
 
 function removeSignalListeners() {
@@ -2105,7 +2202,8 @@ function removeSignalListeners() {
 }
 
 // extraOptions.timeoutMs (above 0): the call runs in a process group of its
-// own and the whole group is killed when the time is up. Without allowFailure
+// own and the whole group is killed when the time is up. The time runGit holds
+// the event loop meanwhile is not part of that time. Without allowFailure
 // the promise rejects with a GitTimeoutError; with it, the result carries
 // timedOut: true (and code 1), so no caller reads a stopped call as an
 // ordinary failure by accident. Output is capped at gitLimits.maxBuffer
@@ -2137,26 +2235,31 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     let timer = null;
     let settled = false;
     const tracked = timeoutMs > 0 && CAN_KILL_GROUP && child.pid !== undefined;
-    // idempotent: a call that was stopped still closes later, and a promise
-    // settles only once
-    const finish = () => {
+    // Each way the call ends goes through here once, guarded by `settled`: a
+    // call that was stopped still closes later. done() settles the promise.
+    const finish = (done) => {
       if (timer) {
         clearTimeout(timer);
       }
       if (tracked) {
-        untrackGroup(child);
+        untrackGroup(child, done);
+      } else {
+        done();
       }
     };
     if (tracked) {
       trackGroup(child);
     }
-    const destroyPipes = () => {
+    // After a kill: nothing of the child keeps this process running, also not
+    // a git that does not end (uninterruptible I/O).
+    const releaseChild = () => {
       if (child.stdout) {
         child.stdout.destroy();
       }
       if (child.stderr) {
         child.stderr.destroy();
       }
+      child.unref();
     };
     const stopForLimit = () => {
       if (settled) {
@@ -2171,27 +2274,43 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
       } else {
         child.kill("SIGKILL");
       }
-      finish();
       // a process that left the group may still hold the pipes
-      destroyPipes();
+      releaseChild();
       afterGitCall(repoPath, args);
-      reject(
-        new Error(
-          `${path.basename(repoPath)}: git ${args[0]} printed more than ${formatByteLimit(limit)}; git-batch stops reading there`
+      finish(() =>
+        reject(
+          new Error(
+            `${path.basename(repoPath)}: git ${args[0]} printed more than ${formatByteLimit(limit)}; git-batch stops reading there`
+          )
         )
       );
     };
-    if (timeoutMs > 0) {
-      timer = setTimeout(() => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        killGroup(child);
-        finish();
-        // a process that left the group may still hold the pipes
-        destroyPipes();
-        afterGitCall(repoPath, args);
+    // The value of heldMs up to which the limit of this call has been
+    // extended. It starts at the value of now: what was held before this call
+    // started is not its time.
+    let heldGranted = heldMs;
+    const armLimit = (ms) => {
+      timer = setTimeout(stopAtTimeLimit, ms);
+    };
+    const stopAtTimeLimit = () => {
+      if (settled) {
+        return;
+      }
+      // Held time not granted yet is granted now, by arming the timer again:
+      // the loop reads what git has written or how it ended before the limit
+      // is judged again. Only a call with nothing left to grant is stopped.
+      const owed = heldMs - heldGranted;
+      if (owed > 0) {
+        heldGranted = heldMs;
+        armLimit(owed);
+        return;
+      }
+      settled = true;
+      killGroup(child);
+      // a process that left the group may still hold the pipes
+      releaseChild();
+      afterGitCall(repoPath, args);
+      finish(() => {
         if (extraOptions.allowFailure) {
           resolve({
             code: 1,
@@ -2202,7 +2321,10 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
         } else {
           reject(new GitTimeoutError(repoPath, args, timeoutMs));
         }
-      }, timeoutMs);
+      });
+    };
+    if (timeoutMs > 0) {
+      armLimit(timeoutMs);
     }
 
     // Buffers, not decoded strings: the byte count is what the limit reads,
@@ -2236,17 +2358,18 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
         return;
       }
       settled = true;
-      finish();
-      const stderr = Buffer.concat(stderrChunks).toString("utf8");
-      if (extraOptions.allowFailure) {
-        resolve({
-          code: 1,
-          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-          stderr: stderr || String(error)
-        });
-        return;
-      }
-      reject(error);
+      finish(() => {
+        const stderr = Buffer.concat(stderrChunks).toString("utf8");
+        if (extraOptions.allowFailure) {
+          resolve({
+            code: 1,
+            stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+            stderr: stderr || String(error)
+          });
+          return;
+        }
+        reject(error);
+      });
     });
 
     child.on("close", (code) => {
@@ -2254,19 +2377,20 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
         return;
       }
       settled = true;
-      finish();
       afterGitCall(repoPath, args);
-      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
-      const stderr = Buffer.concat(stderrChunks).toString("utf8");
-      const exitCode = typeof code === "number" ? code : 1;
-      if (exitCode === 0 || extraOptions.allowFailure) {
-        resolve({ code: exitCode, stdout, stderr });
-        return;
-      }
+      finish(() => {
+        const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+        const stderr = Buffer.concat(stderrChunks).toString("utf8");
+        const exitCode = typeof code === "number" ? code : 1;
+        if (exitCode === 0 || extraOptions.allowFailure) {
+          resolve({ code: exitCode, stdout, stderr });
+          return;
+        }
 
-      const stderrText = stderr.trim();
-      const stdoutText = stdout.trim();
-      reject(new Error(stderrText || stdoutText || `git ${args.join(" ")} failed`));
+        const stderrText = stderr.trim();
+        const stdoutText = stdout.trim();
+        reject(new Error(stderrText || stdoutText || `git ${args.join(" ")} failed`));
+      });
     });
   });
 }
