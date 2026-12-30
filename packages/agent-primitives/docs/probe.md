@@ -516,8 +516,13 @@ Every other variable is kept, among them the identity variables,
 ssh, askpass, trace and pathspec variables. `--env` is applied afterwards
 and wins, so it is the way to hand a dropped variable to these commands
 (`--env GIT_DIR=<path>`). Under `-i worktree`, an `--env` value that names
-a path under the repository root is refused (see below): handing over the
-repository's own git directory or index takes `-i inplace`.
+a path under the repository root is refused (see below), so where the git
+directory and index lie under that root, handing them over takes
+`-i inplace`. The refusal covers only paths under the repository root. From
+a linked worktree the git directory and index lie outside it: such a value
+is accepted under `-i worktree`, and git in the command, which runs in the
+copy, then reads and writes the real git directory or index that the value
+names.
 
 Inside a git hook this changes what those commands see. `git commit -a`
 and `git commit <paths>` name a temporary index to their commit hook in

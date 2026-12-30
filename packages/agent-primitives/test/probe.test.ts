@@ -1711,6 +1711,7 @@ describe("probe(): the environment of the --pre/-t commands", () => {
       GIT_ALLOW_PROTOCOL: "file",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_PARAMETERS: "'probe.other=1'",
       GIT_CONFIG_KEY_0: "probe.marker",
       GIT_CONFIG_VALUE_0: "1",
       GIT_CEILING_DIRECTORIES: "/nowhere",
@@ -1794,45 +1795,69 @@ describe("probe(): the environment of the --pre/-t commands", () => {
     expect(runs).toEqual([expected, expected]);
   });
 
-  it("is the same for every baseline, mutant run, further plan command and the final rebuild", async () => {
-    useLockDir();
-    const { repo } = initRepo();
-    const record = path.join(makeTmpDir(), "runs.log");
-    const note = (who: string): string =>
-      `echo "${who} \${GIT_DIR-unset}" >> ${JSON.stringify(record)}`;
-    const mutant = {
+  it.each([
+    {
+      name: "a JavaScript target",
       file: "fixture.js",
       line: 2,
-      form: "replace" as const,
       replaceText: "  return false;",
-    };
-    vi.stubEnv("GIT_DIR", "/nowhere/.git");
+      pycache: "none",
+    },
+    {
+      // A Python target gives every run its own bytecode cache directory,
+      // which builds the environment of the run a second time.
+      name: "a Python target",
+      file: "fixture.py",
+      line: 1,
+      replaceText: "value = 2",
+      pycache: "isolated",
+    },
+  ])(
+    "is the same for every baseline, mutant run, further plan command and the final rebuild ($name)",
+    async ({ file, line, replaceText, pycache }) => {
+      useLockDir();
+      const { repo } = initRepo();
+      commitFile(repo, "fixture.py", "value = 1\n");
+      const record = path.join(makeTmpDir(), "runs.log");
+      const note = (who: string): string =>
+        `echo "${who} \${GIT_DIR-unset} \${PYTHONPYCACHEPREFIX:-none}" >> ${JSON.stringify(record)}`;
+      const mutant = { file, line, form: "replace" as const, replaceText };
+      vi.stubEnv("GIT_DIR", "/nowhere/.git");
+      vi.stubEnv("PYTHONPYCACHEPREFIX", undefined);
 
-    await probePlan({
-      mutants: [mutant, { ...mutant, testCommand: note("own") }],
-      testCommand: note("test"),
-      preCommand: note("pre"),
-      isolation: "inplace",
-      expect: "fail",
-      cwd: repo,
-      logDir: makeTmpDir(),
-    });
+      await probePlan({
+        mutants: [mutant, { ...mutant, testCommand: note("own") }],
+        testCommand: note("test"),
+        preCommand: note("pre"),
+        isolation: "inplace",
+        expect: "fail",
+        cwd: repo,
+        logDir: makeTmpDir(),
+      });
 
-    expect(fs.readFileSync(record, "utf8").trim().split("\n")).toEqual([
-      // the two baselines
-      "pre unset",
-      "test unset",
-      "pre unset",
-      "own unset",
-      // the two mutant runs
-      "pre unset",
-      "test unset",
-      "pre unset",
-      "own unset",
-      // the rebuild after the last restore
-      "pre unset",
-    ]);
-  });
+      const runs = fs
+        .readFileSync(record, "utf8")
+        .trim()
+        .split("\n")
+        .map((entry) => entry.replace(/ \/[^ ]*$/, " isolated"));
+      expect(runs).toEqual(
+        [
+          // the two baselines
+          "pre",
+          "test",
+          "pre",
+          "own",
+          // the two mutant runs
+          "pre",
+          "test",
+          "pre",
+          "own",
+          // the rebuild after the last restore
+          "pre",
+        ].map((who) => `${who} unset ${pycache}`),
+      );
+    },
+  );
 });
 
 describe("probe(): a non-zero --pre is pre_failed, never a verdict", () => {
