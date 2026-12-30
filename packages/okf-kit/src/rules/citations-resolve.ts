@@ -3089,9 +3089,9 @@ export function computeTableRowSpans(content: string): Array<[number, number]> {
 /**
  * All char spans short-form matching must never fire inside: fenced code,
  * indented code, inline code spans, and Markdown table rows. Computed once
- * per doc and combined with fullSpans (see scanDoc) via the existing
- * isWithinAnySpan helper -- the same mechanism a full citation's own span
- * already uses, not a second one.
+ * per doc and combined with fullSpans (see scanDoc) into the one list
+ * collectShortFormMatches tests each match against -- the same mechanism a
+ * full citation's own span already uses, not a second one.
  *
  * Exported so `prose-line-references` excludes the identical set of spans
  * from its own extraction (a code-fenced or inline-code "line N" is a code
