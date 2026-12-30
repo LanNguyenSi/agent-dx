@@ -1,4 +1,5 @@
 import type { Finding, Rule, Severity, SpecVersion } from "../types.js";
+import { throughLast } from "../linear-scan.js";
 import { isV02OrLater } from "../spec-version.js";
 
 const RULE_ID = "reserved-files-structure";
@@ -18,8 +19,11 @@ const RULE_ID = "reserved-files-structure";
 // A CommonMark ATX heading: 0 to 3 leading spaces, 1 to 6 `#`, then either
 // end of line or whitespace followed by the heading text. `#foo` (no space)
 // is not a heading, matching CommonMark. The trailing group drops an optional
-// closing sequence of `#` (## Title ##).
-const HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
+// closing sequence of `#` (## Title ##). The text starts and ends on a
+// non-blank (the last class is `.` without space and tab), so a run of blanks
+// is read once.
+const HEADING_RE =
+  /^ {0,3}(#{1,6})(?:[ \t]+((?![ \t]).(?:.*[^ \t\n\r\u2028\u2029])?))?[ \t]*$/;
 
 // A level-2 date heading's whole text must be exactly this: a four-digit year,
 // a two-digit month, a two-digit day. Whether the day actually exists on a
@@ -31,7 +35,9 @@ const ISO_DATE_SHAPE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 // (digits then `.`/`)`) marker, then at least one space or tab and the item's
 // content. The space-or-tab after the marker keeps `---` (a thematic break)
 // and `1999.9` (no space after the dot) from reading as a list item.
-const LIST_ITEM_RE = /^ *([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
+// The `(?![ \t])` keeps the blanks from being given back to `.*` when `$`
+// fails on a line separator.
+const LIST_ITEM_RE = /^ *([-*+]|\d{1,9}[.)])[ \t]+(?![ \t])(.*)$/;
 
 // A list item is a conformant index entry when its content begins with a
 // markdown link. The description after the link (the spec writes ` - <text>`)
@@ -51,7 +57,8 @@ export type Heading = { level: number; text: string };
 export function parseHeading(line: string): Heading | null {
   const m = HEADING_RE.exec(line);
   if (!m) return null;
-  const text = (m[2] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim();
+  // The lookbehind tries a run of blanks from its first one only.
+  const text = (m[2] ?? "").replace(/(?<![ \t])[ \t]+#+[ \t]*$/, "").trim();
   return { level: m[1].length, text };
 }
 
@@ -60,7 +67,8 @@ export function parseHeading(line: string): Heading | null {
 // characters, group 2 the rest of the line (an opener's info string, or a
 // closer's trailing whitespace). 4+ leading spaces is an indented code
 // block, not a fence, hence the space cap.
-const FENCE_RUN_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Each lookahead takes the whole run, see `LIST_ITEM_RE`.
+const FENCE_RUN_RE = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/;
 
 /**
  * Per-line "inside a fenced code block" flags (delimiter lines included),
@@ -141,7 +149,11 @@ function isListItem(line: string): { content: string } | null {
  * kept), so a comment's text is invisible to the prose scan while the line
  * count and every other line's columns stay put. */
 export function maskHtmlComments(text: string): string {
-  return text.replace(HTML_COMMENT_RE, (span) => span.replace(/[^\n]/g, " "));
+  const searched = throughLast(text, "-->");
+  return (
+    searched.replace(HTML_COMMENT_RE, (span) => span.replace(/[^\n]/g, " ")) +
+    text.slice(searched.length)
+  );
 }
 
 /**

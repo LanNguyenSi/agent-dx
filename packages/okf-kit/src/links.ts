@@ -1,3 +1,5 @@
+import { throughLast } from "./linear-scan.js";
+
 export interface LinkRef {
   /** The link destination after normalization, including any `#anchor`. */
   target: string;
@@ -5,7 +7,9 @@ export interface LinkRef {
   pathPart: string;
 }
 
-const LINK_PATTERN = /\[[^\]]*\]\(([^)]+)\)/g;
+// The text part excludes `[` too: the destination is then the same as with the
+// outermost `[`, and a run of `[` is not rescanned from each of them.
+const LINK_PATTERN = /\[[^[\]]*\]\(([^)]+)\)/g;
 
 /**
  * Extracts markdown link targets from body text, restricted to the targets
@@ -16,7 +20,9 @@ const LINK_PATTERN = /\[[^\]]*\]\(([^)]+)\)/g;
  * are excluded.
  */
 export function extractMarkdownLinks(body: string): LinkRef[] {
-  const stripped = stripFencedCode(body);
+  // No link ends after the last `)`, and searching there for one would run to
+  // the end of the text from every `](`.
+  const stripped = throughLast(stripFencedCode(body), ")");
   const refs: LinkRef[] = [];
   LINK_PATTERN.lastIndex = 0;
   let match: RegExpExecArray | null;

@@ -211,6 +211,13 @@ describe("reserved-files-structure", () => {
     expect(lines(findings)).toEqual([3]);
   });
 
+  it("index.md: a heading line that holds a line separator is prose", () => {
+    const findings = reservedFilesStructureRule.run(
+      inlineBundle({ "index.md": "# a\u2028\n" }),
+    );
+    expect(lines(findings)).toEqual([1]);
+  });
+
   it("fences: a ~~~ line inside a ``` block stays content and never closes the fence", () => {
     // The old per-rule toggle closed the ``` block on the ~~~ line, which
     // then exposed the heading-shaped line in log.md (and the prose-shaped

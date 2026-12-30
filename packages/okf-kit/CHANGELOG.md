@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `check` no longer stalls on a document built to be slow to scan (a very long
+  run of path characters, brackets, backticks, unclosed comments, blanks, or
+  citations). The affected patterns and per-citation lookups now take time
+  proportional to the size of the document. Findings are unchanged. Not
+  covered, these still take more: very many citations or `:N` continuations of
+  one large cited file (the document itself included), which is read again for
+  each; very many citations in a document with many `sources`; and the opt-in
+  `--prose-line-references`. A `log.md` that starts with a blank line and cites
+  a file above its first heading or list item no longer loops forever.
+
 ### Fixed
 
 - A git call that does not come back no longer hangs a command. Each call is

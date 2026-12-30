@@ -35,7 +35,9 @@ export interface FootnoteScan {
 }
 
 const DEFINITION_RE = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
-const REFERENCE_RE = /\[\^([^\]\s]+)\]/g;
+// Matches every `[^` and what follows up to a `]` or a space, so that a run of
+// `[^` is read once. It is a reference when both groups are non-empty.
+const REFERENCE_RE = /\[\^([^\]\s]*)(\]?)/g;
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 const COMMENT_OPENER = "<!--";
 const COMMENT_CLOSER = "-->";
@@ -112,6 +114,8 @@ interface MaskState {
  * comment every `-->` is looked for.
  */
 function maskLine(line: string, s: MaskState): string {
+  // Found once: looking for a `-->` from each `<!--` rescans the line.
+  const lastCloserAt = line.lastIndexOf(COMMENT_CLOSER);
   if (s.fence) {
     if (closesFence(line, s.fence)) s.fence = undefined;
     return blank(line);
@@ -169,7 +173,7 @@ function maskLine(line: string, s: MaskState): string {
       // Any other `<!--` opens a comment only when a `-->` follows it: on
       // this line, or outside fenced code on a later line.
       const from = i + COMMENT_OPENER.length;
-      if (s.closerLater || line.indexOf(COMMENT_CLOSER, from) >= 0) {
+      if (s.closerLater || lastCloserAt >= from) {
         s.comment = true;
         out += blank(COMMENT_OPENER);
         i = from;
@@ -229,10 +233,48 @@ function maskFencesAndComments(body: string): string {
 function blankInlineCode(text: string): string {
   return text
     .split(/(\n[ \t]*\n)/)
-    .map((part) =>
-      part.replace(/(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (span) => blank(span)),
-    )
+    .map(blankCodeSpans)
     .join("");
+}
+
+/**
+ * The spans of one paragraph, blanked, in one pass over its backtick runs. A
+ * run with no later run of its own length can still open a span with its last
+ * N backticks, for the longest such N.
+ */
+function blankCodeSpans(part: string): string {
+  const runs = [...part.matchAll(/`+/g)].map((m) => ({
+    start: m.index,
+    length: m[0].length,
+  }));
+  // Per length, the runs that have it; `passed` only ever moves forward.
+  const byLength = new Map<number, { at: number[]; passed: number }>();
+  runs.forEach((run, i) => {
+    const same = byLength.get(run.length) ?? { at: [], passed: 0 };
+    same.at.push(i);
+    byLength.set(run.length, same);
+  });
+  let out = "";
+  let done = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const { start, length } = runs[i];
+    for (let size = length; size > 0; size--) {
+      const same = byLength.get(size);
+      if (!same) continue;
+      while (same.passed < same.at.length && same.at[same.passed] <= i) {
+        same.passed++;
+      }
+      const closer = same.at[same.passed];
+      if (closer === undefined) continue;
+      const from = start + length - size;
+      const to = runs[closer].start + size;
+      out += part.slice(done, from) + blank(part.slice(from, to));
+      done = to;
+      i = closer;
+      break;
+    }
+  }
+  return out + part.slice(done);
 }
 
 /** The definition at `lines[i]` (marker match plus the indices of its continuation lines), or undefined. */
@@ -294,6 +336,7 @@ function collectReferences(line: string, into: string[]): void {
   REFERENCE_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = REFERENCE_RE.exec(line)) !== null) {
+    if (!m[1] || !m[2]) continue;
     if (m.index > 0 && line[m.index - 1] === "\\") continue;
     into.push(m[1]);
   }

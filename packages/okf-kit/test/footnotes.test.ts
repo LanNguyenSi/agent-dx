@@ -301,4 +301,25 @@ describe("scanFootnotes", () => {
     );
     expect(scan.references).toEqual(["a", "b"]);
   });
+
+  it.each([
+    [
+      "a longer run closes with its last backtick against a shorter one",
+      "`` [^hidden] ` [^seen]",
+      ["seen"],
+    ],
+    [
+      "the longest usable tail of a run opens",
+      "x ``` [^a] ` [^b] `` [^c]",
+      ["c"],
+    ],
+    ["a run inside a span neither closes nor opens", "` x `` ` [^b] `", ["b"]],
+    [
+      "an id is non-empty, closed by `]`, and has no space",
+      "[^] [^ x] [^a b] [^open [^ok] [^x[^y]",
+      ["ok", "x[^y"],
+    ],
+  ])("%s", (_name, body, references) => {
+    expect(scanFootnotes(body).references).toEqual(references);
+  });
 });

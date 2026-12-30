@@ -115,6 +115,14 @@ describe("generated-shape", () => {
       { spec: "v0.3", by: "foo", findings: 1 },
       { spec: "v0.3", by: "human:", findings: 1 },
       { spec: "v0.3", by: "x/", findings: 1 },
+      // Either side of the separator may hold more of it.
+      { spec: "v0.2", by: "/a/b", findings: 0 },
+      { spec: "v0.2", by: "a//", findings: 0 },
+      { spec: "v0.2", by: "a/", findings: 1 },
+      { spec: "v0.3", by: "/a/b", findings: 0 },
+      { spec: "v0.3", by: ":a:b", findings: 0 },
+      { spec: "v0.3", by: "a::", findings: 0 },
+      { spec: "v0.3", by: ":x", findings: 1 },
     ])(
       "generated.by `$by` under spec $spec yields $findings finding(s)",
       ({ spec, by, findings }) => {
