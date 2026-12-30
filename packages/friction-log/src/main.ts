@@ -190,10 +190,9 @@ program
   .action((opts: Record<string, unknown>) => {
     refuseLimitBelowOne(opts.limit);
     noteLimitAboveCap(opts.limit);
-    // Same failure contract as every other command: the message of a `list`
-    // error already carries its `friction-log:` prefix, so it goes out once
-    // through printError. Left uncaught here it would reach the top-level
-    // handler, which adds a prefix of its own.
+    // Same failure contract as every other command: the message goes out as it
+    // is through printError. Left uncaught here it would reach the top-level
+    // handler, which puts `friction-log:` before messages that carry it already.
     try {
       const out = runList({
         status: opts.status as FrictionStatus | undefined,

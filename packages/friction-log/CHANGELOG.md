@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `init` no longer exits 0 after doing nothing when its input ends before a question is answered. It now exits 1 with one line on stderr saying that no answer came and that nothing was written, and naming `--yes` and `--stop-hook-only`; both questions are asked before any file is written, so `config.yml` and `settings.json` keep their content. A question that fails on its own, as it does on Ctrl+C or Ctrl+D at a terminal, keeps its own message: only input that ends without an answer is called that. Piping answers works for one question only, since the first one reads the whole input; `--yes` and the new `--stop-hook-only` need no answer at all. See [Command reference](docs/commands.md).
-- `list` prints its error once, as `log`, `update`, `rm` and `import` do: the `friction-log:` prefix is no longer doubled for a message of its own, such as an invalid `--age`. The exit code stays 1.
+- `list` prints its error once, as `log`, `update`, `rm` and `import` do: the `friction-log:` prefix is no longer doubled for a message of its own, such as an invalid `--age`, and an error without a prefix of its own, such as an unreadable database, is now printed without one. The exit code stays 1.
 
 ### Security
 

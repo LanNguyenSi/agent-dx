@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { formatDigest, runDigest } from "../src/commands/digest.js";
@@ -505,6 +505,24 @@ describe("sync_export.path must be a regular file (a link there is never replace
         expect(lstatSync(path).isDirectory()).toBe(true);
         expect(readdirSync(path)).toEqual([]);
       },
+    },
+    {
+      label: "socket",
+      // A killed listener leaves its socket file behind; the relative name
+      // stays below the length limit of a socket path.
+      plant: (path) => {
+        spawnSync(
+          process.execPath,
+          [
+            "-e",
+            "require('node:net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))",
+            basename(path),
+          ],
+          { cwd: dirname(path), stdio: "ignore", timeout: CLI_KILL_MS },
+        );
+      },
+      refusal: /it is a socket, not a regular file/,
+      after: (path) => expect(lstatSync(path).isSocket()).toBe(true),
     },
   ];
 
