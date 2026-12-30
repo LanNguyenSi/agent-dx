@@ -2313,11 +2313,8 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     const armLimit = (ms) => {
       // A synchronous git call can have held the event loop past the deadline.
       // The limit is judged after the loop has polled again, so that a git
-      // that ended in time is read as ended, and a signal that arrived
-      // meanwhile is handled before the handlers are removed. Two
-      // setImmediate steps, since the first one can run before the call's
-      // close event of that poll.
-      timer = setTimeout(() => setImmediate(() => setImmediate(stopAtTimeLimit)), ms);
+      // that ended meanwhile is seen as ended.
+      timer = setTimeout(() => setImmediate(stopAtTimeLimit), ms);
     };
     if (timeoutMs > 0) {
       armLimit(timeoutMs);
