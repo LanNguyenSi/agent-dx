@@ -8001,6 +8001,32 @@ describe("probe(): a run cut at the log limit", () => {
     30_000,
   );
 
+  it("a cut baseline that rewrote the target leaves it so and names the kept backup", async () => {
+    useLockDir();
+    const { repo } = initRepo();
+    const logDir = makeTmpDir();
+
+    const result = await probe(
+      baseOptions(repo, {
+        maxLogMiB: LIMIT_MIB,
+        testCommand: `echo '// rewritten' >> fixture.js; ${FLOOD}`,
+        logDir,
+      }),
+    );
+
+    expect(result.reason).toBe("log_cap");
+    expect(fs.readFileSync(path.join(repo, "fixture.js"), "utf8")).toBe(
+      `${FIXTURE_JS}// rewritten\n`,
+    );
+    const backupPath = path.join(logDir, "backup-fixture.js");
+    expect(fs.readFileSync(backupPath, "utf8")).toBe(FIXTURE_JS);
+    expect(
+      result.warnings.some(
+        (w) => w.includes(backupPath) && w.includes("also rewrote"),
+      ),
+    ).toBe(true);
+  }, 30_000);
+
   /** A `--pre` that floods from its third run on: with one mutant, the
    * final rebuild. */
   function floodOnThirdRun(): string {

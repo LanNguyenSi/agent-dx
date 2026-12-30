@@ -7787,6 +7787,76 @@ describe("cli probe and verify: --max-log-mib", () => {
     30_000,
   );
 
+  /** Exits 1, without output, only while the mutant is in the file. */
+  const KILLS = `node -e "process.exit(require('fs').readFileSync('a.txt', 'utf8').startsWith('two') ? 1 : 0)"`;
+
+  /** A `--pre` that floods from its third run on: with one mutant, the
+   * final rebuild. */
+  function floodOnThirdRun(): string {
+    const counter = JSON.stringify(path.join(makeTmpDir(), "runs"));
+    return `echo x >> ${counter}; n=0; while read l; do n=$((n+1)); done < ${counter}; if [ $n -ge 3 ]; then node -e "${FLOOD}"; fi`;
+  }
+
+  it.each([
+    {
+      run: "only the final rebuild is cut",
+      plan: (): object => ({ test: KILLS, pre: floodOnThirdRun() }),
+      code: 2,
+      results: ["killed"],
+      named: true,
+    },
+    {
+      run: "the baseline is cut",
+      plan: (): object => ({ test: `node -e "${FLOOD}"` }),
+      code: 2,
+      results: ["not_applicable"],
+      named: false,
+    },
+    {
+      run: "nothing is cut",
+      plan: (): object => ({ test: KILLS }),
+      code: 0,
+      results: ["killed"],
+      named: false,
+    },
+  ])(
+    "--plan --report mutation-probes where $run: cut rebuild named on stderr is $named",
+    async ({ plan, code, results, named }) => {
+      const planPath = path.join(makeTmpDir(), "plan.json");
+      fs.writeFileSync(
+        planPath,
+        JSON.stringify({
+          ...plan(),
+          mutants: [{ file: "a.txt", line: 1, replace: "two" }],
+        }),
+      );
+
+      const run = await spawnCli([
+        "-C",
+        fixtureRepo(),
+        "-l",
+        makeTmpDir(),
+        "probe",
+        "--plan",
+        planPath,
+        "-i",
+        "inplace",
+        "--max-log-mib",
+        LIMIT,
+        "--report",
+        "mutation-probes",
+      ]);
+
+      expect(run.code).toBe(code);
+      const items = JSON.parse(run.stdout) as { result: string }[];
+      expect(items.map((item) => item.result)).toEqual(results);
+      expect(
+        run.stderr.includes("the final --pre rebuild was cut (log_cap)"),
+      ).toBe(named);
+    },
+    30_000,
+  );
+
   it("verify ends a check over the limit, exit 2", async () => {
     const run = await spawnCli([
       "-C",

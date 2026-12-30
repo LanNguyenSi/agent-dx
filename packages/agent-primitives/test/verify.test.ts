@@ -7499,6 +7499,7 @@ describe("verify: a check cut at the log limit", () => {
         ["pass", undefined],
       ]);
       const [cut] = result.checks;
+      expect(cut.logPath && fs.existsSync(cut.logPath)).toBe(true);
       expect(cut.passRegex).toBeUndefined();
       expect(cut.failures.map((f) => f.message)).toEqual([
         "log_cap: flood passed the log limit of 0.0009765625 MiB (--max-log-mib) and was cut, so this check has no result",

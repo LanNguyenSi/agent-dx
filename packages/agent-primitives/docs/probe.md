@@ -1978,7 +1978,10 @@ its output is not written.
 A run cut this way carries no verdict, whatever its exit code (the command
 can have exited `0` before the kill) and whatever `--pass-regex` would
 find in its output. The probe is `status: "inconclusive"`, `reason:
-"log_cap"`, exit `2`, and the file is restored:
+"log_cap"`, exit `2`, and the mutated file is restored. A rewrite of the
+target made by the baseline's own `--pre` or test command is not undone: it
+stays as written (after a cut baseline test command a warning names the kept
+backup; after a cut baseline `--pre` no backup is kept).
 
 - a baseline `--pre` or test command refuses the run before any mutant is
   applied;
@@ -1993,7 +1996,8 @@ one `inconclusive`/`log_cap` row and the plan goes on; a cut baseline of
 the first test command refuses the plan with `log_cap`, a cut baseline of a
 further command leaves that command's mutants `not_run` with it, and a cut
 final rebuild makes the plan `inconclusive`/`log_cap` while each row keeps
-its own mutant run's verdict.
+its own mutant run's verdict; `--report mutation-probes` shows only the
+rows, so it names the cut rebuild and `log_cap` in one line on stderr.
 
 Only the log is limited: files a command writes itself are not, and neither
 are the `--setup` and `--smoke` commands of `worktree create`. A library

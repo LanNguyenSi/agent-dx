@@ -2084,6 +2084,20 @@ function emitProbe(
               singleReportDefinition(opts),
             ),
           ];
+    // A cut final rebuild of a plan is in none of the rows: each keeps
+    // its own mutant run's verdict. `log_cap` with a row that did run is
+    // that case; a plan refused at a cut baseline ran none.
+    const planRows = (unreduced.plan as { results?: { status?: string }[] })
+      ?.results;
+    if (
+      opts.plan !== undefined &&
+      unreduced.reason === "log_cap" &&
+      planRows?.some((row) => row.status !== "not_run")
+    ) {
+      process.stderr.write(
+        "probe: the final --pre rebuild was cut (log_cap): the plan is inconclusive, while each row of the report keeps its own mutant run's verdict\n",
+      );
+    }
     const report = fitReportItems(items, global.maxChars);
     if (report.omitted > 0) {
       const fullResult = fullResultPathOf(envelope);

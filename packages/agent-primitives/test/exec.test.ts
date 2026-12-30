@@ -704,6 +704,30 @@ describe("execCommand: maxLogMiB", () => {
     expect(fs.readFileSync(result.logPath, "utf8")).toBe("first\n");
   }, 20_000);
 
+  // The command and what it starts ignore SIGTERM, so only a SIGKILL ends
+  // the run before the sleep does.
+  it("ends a command that ignores SIGTERM at the cut", async () => {
+    const result = await execCommand(
+      "trap '' TERM; head -c 4096 /dev/zero; sleep 8",
+      { logDir: makeTmpDir(), maxLogMiB: LIMIT_MIB },
+    );
+
+    expect(result.logCapped).toBe(true);
+    expect(result.durationMs).toBeLessThan(5_000);
+  }, 20_000);
+
+  // The cut character on stderr is three bytes, decoded when the pipe
+  // ends: small enough to fit under the limit on its own.
+  it("writes nothing after the first piece it dropped", async () => {
+    const result = await execCommand(
+      "printf '\\342\\202' >&2; head -c 1025 /dev/zero",
+      { logDir: makeTmpDir(), maxLogMiB: LIMIT_MIB },
+    );
+
+    expect(result.logCapped).toBe(true);
+    expect(fs.readFileSync(result.logPath, "utf8")).not.toContain("\uFFFD");
+  });
+
   it("without the option the log is not limited", async () => {
     const result = await execCommand("head -c 3000000 /dev/zero", {
       logDir: makeTmpDir(),
