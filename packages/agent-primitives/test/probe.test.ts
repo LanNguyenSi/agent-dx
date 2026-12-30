@@ -8137,16 +8137,39 @@ describe("probe(): a run cut at the log limit", () => {
   );
 
   it.each([
-    { maxLogMiB: undefined, passed: 1024 },
-    { maxLogMiB: 7, passed: 7 },
+    { form: "probe", maxLogMiB: undefined, passed: 1024 },
+    { form: "probe", maxLogMiB: 7, passed: 7 },
+    { form: "plan", maxLogMiB: undefined, passed: 1024 },
+    { form: "plan", maxLogMiB: 7, passed: 7 },
   ])(
-    "every --pre and test run is limited to $passed MiB when maxLogMiB is $maxLogMiB",
-    async ({ maxLogMiB, passed }) => {
+    "$form: every --pre and test run is limited to $passed MiB when maxLogMiB is $maxLogMiB",
+    async ({ form, maxLogMiB, passed }) => {
       useLockDir();
       const { repo } = initRepo();
+      const options = baseOptions(repo, { preCommand: "true", maxLogMiB });
       vi.mocked(execCommand).mockClear();
 
-      await probe(baseOptions(repo, { preCommand: "true", maxLogMiB }));
+      if (form === "probe") {
+        await probe(options);
+      } else {
+        await probePlan({
+          mutants: [
+            {
+              file: "fixture.js",
+              line: 2,
+              form: "replace",
+              replaceText: "  return false;",
+            },
+          ],
+          testCommand: options.testCommand,
+          preCommand: options.preCommand,
+          isolation: "inplace",
+          expect: "fail",
+          maxLogMiB,
+          cwd: repo,
+          logDir: options.logDir,
+        });
+      }
 
       expect(
         vi.mocked(execCommand).mock.calls.map(([, o]) => o.maxLogMiB),
