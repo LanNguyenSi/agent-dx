@@ -19,6 +19,9 @@ const DEFAULT_GIT_TIMEOUT_SECONDS = 120;
 // setTimeout takes at most 2^31 - 1 ms; a larger delay fires at once. This is
 // the largest whole number of seconds below that.
 const MAX_GIT_TIMEOUT_SECONDS = 2147483;
+// How long a git that has ended may take to close its output once the time
+// limit of its call has passed.
+const ENDED_GIT_GRACE_MS = 1000;
 // Output the synchronous runner reads from one git call. The hook listing
 // keeps the 1 MiB it always had.
 const MIB = 1024 * 1024;
@@ -706,7 +709,14 @@ async function fetchReposQuiet(repos, options, context = createRunContext()) {
     // collection below reports it as that repository's error. A refusal of
     // the network calls only (networkOnly) would be lost there, so the error
     // itself is kept.
-    const fetched = await entry.promise.catch((error) => (error.networkOnly ? error : false));
+    const fetched = await entry.promise.catch((error) => {
+      if (error.networkOnly) {
+        return error;
+      }
+      // the owner stopped in a local call: a linked worktree can still read
+      // its own status, so its row carries the reason
+      return error.reason === "timeout" ? "timeout" : false;
+    });
     // false: no failure; "timeout" or true: the fetch failed; an Error: refused
     if (fetched instanceof Error) {
       fetchFailures.set(repo.path, fetched);
@@ -2128,7 +2138,9 @@ function killGroup(child) {
 }
 
 function trackGroup(child) {
-  if (liveGroups.size === 0) {
+  // not the group set: the handlers can still be installed with no group left
+  // (untrackGroup), and there is exactly one set of them
+  if (signalListeners.size === 0) {
     for (const signal of INTERRUPT_SIGNALS) {
       const listener = () => {
         for (const live of liveGroups) {
@@ -2155,11 +2167,26 @@ function trackGroup(child) {
   liveGroups.add(child);
 }
 
-function untrackGroup(child) {
+// done() settles the call of this group. A signal that arrived while a
+// synchronous git call held the event loop is delivered only when the loop
+// polls again, and removing the handlers before that drops it: the run would
+// go on. So the handlers of the last group are removed after the next poll,
+// unless a group is live by then, and its call settles after that. Two
+// setImmediate steps: the first can run in a turn whose poll is already over.
+function untrackGroup(child, done) {
   liveGroups.delete(child);
-  if (liveGroups.size === 0) {
-    removeSignalListeners();
+  if (liveGroups.size > 0) {
+    done();
+    return;
   }
+  setImmediate(() =>
+    setImmediate(() => {
+      if (liveGroups.size === 0) {
+        removeSignalListeners();
+      }
+      done();
+    })
+  );
 }
 
 function removeSignalListeners() {
@@ -2202,14 +2229,16 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
     let timer = null;
     let settled = false;
     const tracked = timeoutMs > 0 && CAN_KILL_GROUP && child.pid !== undefined;
-    // idempotent: a call that was stopped still closes later, and a promise
-    // settles only once
-    const finish = () => {
+    // Each way the call ends goes through here once, guarded by `settled`: a
+    // call that was stopped still closes later. done() settles the promise.
+    const finish = (done) => {
       if (timer) {
         clearTimeout(timer);
       }
       if (tracked) {
-        untrackGroup(child);
+        untrackGroup(child, done);
+      } else {
+        done();
       }
     };
     if (tracked) {
@@ -2239,45 +2268,59 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
       } else {
         child.kill("SIGKILL");
       }
-      finish();
       // a process that left the group may still hold the pipes
       releaseChild();
       afterGitCall(repoPath, args);
-      reject(
-        new Error(
-          `${path.basename(repoPath)}: git ${args[0]} printed more than ${formatByteLimit(limit)}; git-batch stops reading there`
+      finish(() =>
+        reject(
+          new Error(
+            `${path.basename(repoPath)}: git ${args[0]} printed more than ${formatByteLimit(limit)}; git-batch stops reading there`
+          )
         )
       );
     };
+    let graceGiven = false;
     const stopAtTimeLimit = () => {
       if (settled) {
         return;
       }
+      // git has ended and only its output is still to be read, which takes
+      // more than the turns waited for here: not stopped, unless something
+      // else holds the pipes past the grace.
+      if (!graceGiven && child.exitCode !== null) {
+        graceGiven = true;
+        armLimit(ENDED_GIT_GRACE_MS);
+        return;
+      }
       settled = true;
       killGroup(child);
-      finish();
       // a process that left the group may still hold the pipes
       releaseChild();
       afterGitCall(repoPath, args);
-      if (extraOptions.allowFailure) {
-        resolve({
-          code: 1,
-          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-          stderr: Buffer.concat(stderrChunks).toString("utf8"),
-          timedOut: true
-        });
-      } else {
-        reject(new GitTimeoutError(repoPath, args, timeoutMs));
-      }
+      finish(() => {
+        if (extraOptions.allowFailure) {
+          resolve({
+            code: 1,
+            stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+            stderr: Buffer.concat(stderrChunks).toString("utf8"),
+            timedOut: true
+          });
+        } else {
+          reject(new GitTimeoutError(repoPath, args, timeoutMs));
+        }
+      });
     };
-    if (timeoutMs > 0) {
+    const armLimit = (ms) => {
       // A synchronous git call can have held the event loop past the deadline.
       // The limit is judged after the loop has polled again, so that a git
       // that ended in time is read as ended, and a signal that arrived
       // meanwhile is handled before the handlers are removed. Two
       // setImmediate steps, since the first one can run before the call's
       // close event of that poll.
-      timer = setTimeout(() => setImmediate(() => setImmediate(stopAtTimeLimit)), timeoutMs);
+      timer = setTimeout(() => setImmediate(() => setImmediate(stopAtTimeLimit)), ms);
+    };
+    if (timeoutMs > 0) {
+      armLimit(timeoutMs);
     }
 
     // Buffers, not decoded strings: the byte count is what the limit reads,
@@ -2311,17 +2354,18 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
         return;
       }
       settled = true;
-      finish();
-      const stderr = Buffer.concat(stderrChunks).toString("utf8");
-      if (extraOptions.allowFailure) {
-        resolve({
-          code: 1,
-          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-          stderr: stderr || String(error)
-        });
-        return;
-      }
-      reject(error);
+      finish(() => {
+        const stderr = Buffer.concat(stderrChunks).toString("utf8");
+        if (extraOptions.allowFailure) {
+          resolve({
+            code: 1,
+            stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+            stderr: stderr || String(error)
+          });
+          return;
+        }
+        reject(error);
+      });
     });
 
     child.on("close", (code) => {
@@ -2329,19 +2373,20 @@ function runGitAsync(repoPath, args, extraOptions = {}) {
         return;
       }
       settled = true;
-      finish();
       afterGitCall(repoPath, args);
-      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
-      const stderr = Buffer.concat(stderrChunks).toString("utf8");
-      const exitCode = typeof code === "number" ? code : 1;
-      if (exitCode === 0 || extraOptions.allowFailure) {
-        resolve({ code: exitCode, stdout, stderr });
-        return;
-      }
+      finish(() => {
+        const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+        const stderr = Buffer.concat(stderrChunks).toString("utf8");
+        const exitCode = typeof code === "number" ? code : 1;
+        if (exitCode === 0 || extraOptions.allowFailure) {
+          resolve({ code: exitCode, stdout, stderr });
+          return;
+        }
 
-      const stderrText = stderr.trim();
-      const stdoutText = stdout.trim();
-      reject(new Error(stderrText || stdoutText || `git ${args.join(" ")} failed`));
+        const stderrText = stderr.trim();
+        const stdoutText = stdout.trim();
+        reject(new Error(stderrText || stdoutText || `git ${args.join(" ")} failed`));
+      });
     });
   });
 }

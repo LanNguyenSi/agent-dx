@@ -1227,6 +1227,17 @@ test("status --fetch: a linked worktree that shares the stopped fetch is fetch_f
   }
   assert.equal(byRepo["b-ok"].outcome, "ok");
   await expectNothingLeft(ws.stand);
+
+  // the owner stopped in a local call between its fetches: the worktree reads
+  // its own status and still says why the fetch it shares did not finish
+  const root = tmp("git-batch-local-worktree-");
+  const owner = setupClonedRepo(root, "a-hang");
+  git(owner.repoPath, ["worktree", "add", "-q", path.join(scan(root), "a-hang-wt"), "-b", "wt-branch"]);
+  const shim = gitShim(root, { repoPath: owner.repoPath, words: "config --get remote.origin.url" });
+  const local = await cliRows(["status", scan(root), "--fetch"], shim.env);
+  assert.equal(local.byRepo["a-hang"].outcome, "error");
+  assert.equal(local.byRepo["a-hang-wt"].outcome, "fetch_failed");
+  assert.equal(local.byRepo["a-hang-wt"].reason, "timeout");
 });
 
 function canOpenTerminal() {
@@ -1292,8 +1303,9 @@ function hangOnConfig(repo) {
 }
 
 // A `git` for a git-batch child's PATH. It logs each argument list, and a call
-// that matches `stall` (repository and leading words) writes its pid and
-// becomes a long sleep; every other call is the real git.
+// that matches `stall` (repository and leading words, or a list of those)
+// writes its pid and becomes a long sleep; every other call is the real git.
+// An entry's `then` replaces the pid and the sleep.
 function gitShim(root, stall = null) {
   const binDir = fs.mkdtempSync(path.join(root, "shim-"));
   const logFile = path.join(binDir, "calls.log");
@@ -1305,9 +1317,12 @@ function gitShim(root, stall = null) {
     [
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> "${logFile}"`,
-      ...(stall
-        ? [`case " $* " in *" -C ${stall.repoPath} "*" ${stall.words} "*) echo $$ > "${pidFile}"; exec sleep 60;; esac`]
-        : []),
+      ...[stall || []]
+        .flat()
+        .map(
+          ({ repoPath, words, then = `echo $$ > "${pidFile}"; exec sleep 60` }) =>
+            `case " $* " in *" -C ${repoPath} "*" ${words} "*) ${then};; esac`
+        ),
       `exec "${realGit}" "$@"`,
       ""
     ].join("\n"),
@@ -1319,7 +1334,9 @@ function gitShim(root, stall = null) {
     env: { PATH: `${binDir}${path.delimiter}${process.env.PATH}` },
     pidFile,
     callsFor: (repoPath) =>
-      fs.readFileSync(logFile, "utf8").split("\n").filter((line) => line.startsWith(`-C ${repoPath} `))
+      (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "")
+        .split("\n")
+        .filter((line) => line.startsWith(`-C ${repoPath} `))
   };
 }
 
@@ -1405,7 +1422,7 @@ test("a local call stopped at the limit is an error that names it, never an answ
 test("a fetch that ended in time is not reported as stopped because a local call of another repository held the loop", async () => {
   const root = tmp("git-batch-local-order-");
   // the healthy one first: its fetch is started before the other one blocks
-  setupClonedRepo(root, "a-ok");
+  const ok = setupClonedRepo(root, "a-ok");
   const hang = setupClonedRepo(root, "b-hang");
 
   for (const [argv, words] of [
@@ -1414,6 +1431,8 @@ test("a fetch that ended in time is not reported as stopped because a local call
     [["sync"], "status --porcelain"]
   ]) {
     const label = argv.join(" ");
+    // news to fetch: git then writes output, which is still unread when it ends
+    advanceRemote(ok);
     const shim = gitShim(root, { repoPath: hang.repoPath, words });
     const { byRepo } = await cliRows([argv[0], scan(root), ...argv.slice(1)], shim.env);
     assert.equal(byRepo["b-hang"].reason, "timeout", label);
@@ -1520,4 +1539,109 @@ test("a fetch stopped at the limit whose git does not end does not keep the run 
   assert.equal(JSON.parse(result.out).results[0].reason, "timeout");
   const pid = await waitForPid(shim.pidFile);
   assert.ok(alive(pid), "the case needs a git that is still there");
+});
+
+test("SIGTERM is not lost when the last two fetches end in one loop turn and the first one goes on to block", async () => {
+  const root = tmp("git-batch-local-lastfetch-");
+  const fetching = ["a-first", "b-second"].map((name) => setupClonedRepo(root, name));
+  const local = setupClonedRepo(root, "c-local");
+  // behind their remotes: a run that went on would merge them
+  const heads = () => fetching.map((repo) => git(repo.repoPath, ["rev-parse", "HEAD"]).trim());
+  fetching.forEach(advanceRemote);
+  const before = heads();
+  // c blocks the loop while both fetches end; then whichever of the two goes
+  // on first blocks it again, with the other one's end still unread
+  const shim = gitShim(root, [
+    { repoPath: local.repoPath, words: "status --porcelain" },
+    ...fetching.map((repo) => ({ repoPath: repo.repoPath, words: "symbolic-ref --quiet" }))
+  ]);
+  const { child, done } = runChild([CLI, "sync", scan(root), "--git-timeout", "3"], { env: shim.env });
+  const blocked = await until(() =>
+    fetching.some((repo) => shim.callsFor(repo.repoPath).some((line) => line.includes(" symbolic-ref ")))
+  );
+  assert.ok(blocked, "one of the two must have gone on after its fetch");
+  child.kill("SIGTERM");
+  const result = await done;
+  assert.equal(result.signal, "SIGTERM", `code ${result.code}: ${result.out}`);
+  assert.deepEqual(heads(), before, "nothing is merged after the signal");
+});
+
+test("a fetch whose git has ended is still stopped when something else keeps its output open", async () => {
+  const root = tmp("git-batch-local-held-");
+  const repo = setupClonedRepo(root, "a-hang");
+  // git ends at once and leaves a program in its group that holds the pipes
+  const shim = gitShim(root, { repoPath: repo.repoPath, words: "fetch --all", then: "sleep 20 & exit 0" });
+  const { code, byRepo } = await cliRows(["fetch", scan(root)], shim.env);
+  assert.equal(code, 1);
+  assert.equal(byRepo["a-hang"].reason, "timeout", JSON.stringify(byRepo["a-hang"]));
+});
+
+test("a limited call that starts before the last one's handlers are removed keeps exactly one set of them", async () => {
+  const names = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const counts = () => names.map((name) => process.listenerCount(name));
+  const before = counts();
+  const oneSet = before.map((count) => count + 1);
+  const root = tmp("git-batch-local-overlap-");
+  const [first, second] = ["a-first", "b-second"].map((name) => setupClonedRepo(root, name));
+  hangViaUploadPack(root, first);
+  hangViaUploadPack(root, second);
+  const fetch = (repo, timeoutMs) =>
+    runGitAsync(repo.repoPath, ["fetch", "--quiet"], { allowFailure: true, timeoutMs });
+  const realKill = process.kill.bind(process);
+  let secondPending = null;
+  let groupKilled = false;
+  // The kill of the first group is where its call ends, with the removal still
+  // to come: the second call starts there.
+  const killSpy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (!groupKilled && pid < 0) {
+      groupKilled = true;
+      queueMicrotask(() => {
+        secondPending = fetch(second, 3000);
+      });
+    }
+    return realKill(pid, signal);
+  });
+  try {
+    await fetch(first, 1000);
+    // the first call has settled, so its removal has had its turn
+    assert.deepEqual(counts(), oneSet, "while the second call is live");
+    assert.equal((await secondPending).timedOut, true);
+  } finally {
+    killSpy.mockRestore();
+  }
+  assert.deepEqual(counts(), before);
+});
+
+test("a second run in the same process asks a repository again that the first one stopped at", async () => {
+  const root = tmp("git-batch-local-again-");
+  const repo = setupClonedRepo(root, "work");
+  const config = path.join(repo.repoPath, ".git", "config");
+  const saved = path.join(root, "config.saved");
+  fs.copyFileSync(config, saved);
+  hangOnConfig(repo);
+  const script = path.join(root, "twice.js");
+  fs.writeFileSync(
+    script,
+    `const fs = require("node:fs");
+const cli = require(${JSON.stringify(path.join(__dirname, "..", "src", "cli.js"))});
+const repos = [{ name: "work", path: ${JSON.stringify(repo.repoPath)} }];
+const run = async () => {
+  const [row] = await cli.runStatus(repos, { protectedBranches: ["main"], gitTimeout: 1 });
+  return [row.outcome, row.reason ?? null];
+};
+(async () => {
+  const first = await run();
+  fs.rmSync(${JSON.stringify(config)});
+  fs.copyFileSync(${JSON.stringify(saved)}, ${JSON.stringify(config)});
+  console.log(JSON.stringify([first, await run()]));
+})();
+`,
+    "utf8"
+  );
+  const result = await runChild([script]).done;
+  assert.equal(result.code, 0, result.err);
+  assert.deepEqual(JSON.parse(result.out), [
+    ["error", "timeout"],
+    ["ok", null]
+  ]);
 });
