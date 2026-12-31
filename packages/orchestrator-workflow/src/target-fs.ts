@@ -6,7 +6,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   readlinkSync,
   renameSync,
   rmdirSync,
@@ -22,6 +21,8 @@ import {
   resolve,
   sep,
 } from "node:path";
+
+import { readBytesBounded } from "./read-bounded.js";
 
 /**
  * Raised when a path the installer is about to read, write, or remove inside
@@ -180,16 +181,16 @@ export class TargetFs {
     }
   }
 
-  readText(path: string): string {
+  /** The bytes of a regular file, up to the read limit of `read-bounded.ts`. */
+  readBytes(path: string): Buffer {
     this.assertSafe(path);
-    // The numeric flags make a link planted after the walk above fail with
-    // ELOOP instead of being followed.
-    const fd = openSync(path, constants.O_RDONLY | NOFOLLOW);
-    try {
-      return readFileSync(fd, "utf8");
-    } finally {
-      closeSync(fd);
-    }
+    // `noFollow` makes a link planted after the walk above fail with ELOOP
+    // instead of being followed.
+    return readBytesBounded(path, { noFollow: true });
+  }
+
+  readText(path: string): string {
+    return this.readBytes(path).toString("utf8");
   }
 
   /** Writes `content`, creating missing parent directories. */

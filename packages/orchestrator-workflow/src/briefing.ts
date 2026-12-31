@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 
 import { parseDocument } from "yaml";
@@ -6,6 +5,8 @@ import { parseDocument } from "yaml";
 import { readAsset } from "./assets.js";
 import { extractYamlSource } from "./review-report.js";
 import type { Diagnostic } from "./review-report.js";
+import { readTextBounded } from "./read-bounded.js";
+import { TargetFs } from "./target-fs.js";
 
 /**
  * Structural check for a subagent briefing: the YAML of the Subagent input
@@ -1078,7 +1079,9 @@ export function parseBriefingRules(
  * parse; without it, {@link DEFAULT_RULES_PATH} under `cwd` is read when it
  * exists and no rules apply when it does not. A default file that exists
  * but is unreadable or malformed is an error: a rules file that is there
- * is never silently skipped.
+ * is never silently skipped. The default file belongs to the repository, so a
+ * symbolic link at or above it is an error too; a path the operator gives is
+ * followed.
  */
 export function loadBriefingRules(
   explicitPath: string | undefined,
@@ -1087,7 +1090,10 @@ export function loadBriefingRules(
   const path = resolvePath(cwd, explicitPath ?? DEFAULT_RULES_PATH);
   let text: string;
   try {
-    text = readFileSync(path, "utf8");
+    text =
+      explicitPath === undefined
+        ? new TargetFs(cwd).readText(path)
+        : readTextBounded(path, { allowStream: true });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (explicitPath === undefined && code === "ENOENT") return [];

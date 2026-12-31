@@ -7,6 +7,7 @@ import {
   readdirSync,
   mkdtempSync,
   symlinkSync,
+  truncateSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -186,6 +187,24 @@ describe("runDoctor: per-target status", () => {
     expect(report.targets[0].driftFiles).toContain(REVIEWER_MD);
     expect(report.exitCode).toBe(1);
   });
+
+  it.each([
+    ["is a symbolic link", REVIEWER_MD],
+    ["lies behind a symbolic link", join(".claude", "agents")],
+  ])(
+    "drift: a kit file that %s, although the content behind it matches",
+    (_label, linked) => {
+      const repo = makeRepo();
+      registerHome(defaults(), [repo]);
+      const moved = join(home, "moved");
+      renameSync(join(repo, linked), moved);
+      symlinkSync(moved, join(repo, linked));
+      const report = runDoctor(home, {});
+      expect(report.targets[0].status).toBe("drift");
+      expect(report.targets[0].driftFiles).toContain(REVIEWER_MD);
+      expect(report.exitCode).toBe(1);
+    },
+  );
 
   it("(3) missing: a registered target directory that no longer exists", () => {
     const repo = makeRepo();
@@ -1527,6 +1546,88 @@ describe("runDoctor: Codex instruction-budget warnings", () => {
     ]);
     expect(report.targets[0].status).toBe("clean");
     expect(report.exitCode).toBe(0);
+  });
+
+  const OVER_LIMIT = 8 * 1024 * 1024 + 1;
+  /** Puts a file outside the repo and links `path` in the repo to it. */
+  function linkOutside(repo: string, path: string, text: string): void {
+    const outside = join(home, "outside");
+    writeFileSync(outside, text, "utf8");
+    rmSync(join(repo, path), { force: true });
+    symlinkSync(outside, join(repo, path));
+  }
+
+  it.each<[string, (repo: string) => void, string]>([
+    [
+      "AGENTS.md is a link",
+      (repo) => linkOutside(repo, "AGENTS.md", "x".repeat(33000)),
+      "codex budget: not checked for AGENTS.md: it is a symbolic link",
+    ],
+    [
+      "AGENTS.override.md is a link",
+      (repo) => linkOutside(repo, "AGENTS.override.md", "x".repeat(33000)),
+      "codex budget: not checked for AGENTS.override.md: it is a symbolic link",
+    ],
+    [
+      "AGENTS.md is over the read limit",
+      (repo) => truncateSync(join(repo, "AGENTS.md"), OVER_LIMIT),
+      "codex budget: not checked for AGENTS.md: it is over the read limit of 8388608 bytes (8 MiB)",
+    ],
+    [
+      "the project config is a link",
+      (repo) => {
+        mkdirSync(join(repo, ".codex"));
+        linkOutside(
+          repo,
+          join(".codex", "config.toml"),
+          "project_doc_max_bytes = 10\n",
+        );
+      },
+      "/.codex/config.toml: it is a symbolic link; the budget from this layer is unknown",
+    ],
+    [
+      "the project config lies behind a link",
+      (repo) => {
+        writeCodexConfigAt(join(home, "dir"), "project_doc_max_bytes = 10\n");
+        symlinkSync(join(home, "dir"), join(repo, ".codex"));
+      },
+      "/.codex; the budget from this layer is unknown",
+    ],
+    [
+      "the user config is over the read limit",
+      () => {
+        const dir = join(home, "fake-user-home", ".codex");
+        writeCodexConfigAt(dir, "");
+        truncateSync(join(dir, "config.toml"), OVER_LIMIT);
+      },
+      "/fake-user-home/.codex/config.toml: it is over the read limit of 8388608 bytes (8 MiB)",
+    ],
+  ])("says what it did not read when %s", (_label, prepare, words) => {
+    const repo = makeCodexRepo();
+    prepare(repo);
+    registerHome(defaults(), [repo]);
+    const report = runDoctor(home, codexRun());
+    expect(report.targets[0].codexWarnings).toEqual([
+      expect.stringContaining(words),
+    ]);
+    expect(report.targets[0].status).toBe("clean");
+    expect(report.exitCode).toBe(0);
+  });
+
+  it("follows a link at the user config, which is the operator's own", () => {
+    const repo = makeCodexRepo();
+    const dir = join(home, "fake-user-home", ".codex");
+    writeCodexConfigAt(join(home, "dotfiles"), "project_doc_max_bytes = 10\n");
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(
+      join(home, "dotfiles", "config.toml"),
+      join(dir, "config.toml"),
+    );
+    registerHome(defaults(), [repo]);
+    const report = runDoctor(home, codexRun());
+    expect(report.targets[0].codexWarnings?.[0]).toContain(
+      "over the 10-byte project_doc_max_bytes budget from user config",
+    );
   });
 
   it("does not warn for a 30000-byte AGENTS.md inside the 32768-byte default budget", () => {

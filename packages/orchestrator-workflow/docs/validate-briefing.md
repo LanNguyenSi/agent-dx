@@ -103,8 +103,10 @@ and a passing check authorizes no spawn.
 A rules file adds checks of the organization's own. The default path is
 `.ai/workflow/briefing-rules.json`, read from the working directory when it
 exists; with no file there, no rule applies and that is not an error.
-`--rules <file>` names another file, which must exist. A file that exists but
-cannot be read, is not valid JSON, or does not have the shape below is an
+`--rules <file>` names another file, which must exist. The default file is
+refused when it is, or lies behind, a symbolic link; a file named with `--rules` may be a
+link. A file that exists but
+cannot be read, is over 8 MiB, is not valid JSON, or does not have the shape below is an
 error (exit `2`): a rules file that is there is never skipped, and a mistyped
 key is rejected rather than ignored.
 
@@ -172,10 +174,10 @@ the line holds none of them raw and still parses to the original values.
 
 It exits `0` when the briefing has no finding (warnings do not count), `1`
 when it has at least one, and `2` for an input or usage problem: an
-unreadable briefing file, a briefing that is empty, not valid YAML or not a
+unreadable briefing file, a briefing over 8 MiB from a file or stdin, a briefing that is empty, not valid YAML or not a
 mapping, an unreadable or malformed rules file, an unrecognized `--format`
 value, a missing `<file>` argument, an unknown option, or an excess
-positional argument. Under `--format json`, an unreadable file, an unparsable
+positional argument. Under `--format json`, an unreadable or oversized input, an unparsable
 briefing and a bad rules file print the JSON object with `valid: false`; the
 other usage errors print plain text to stderr only. A message of the option
 parser itself (an unknown option, an excess argument), of this command or of

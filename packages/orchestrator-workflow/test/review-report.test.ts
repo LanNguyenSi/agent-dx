@@ -1,11 +1,21 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import {
+  closeSync,
+  constants,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   ARRAY_ELEMENT_EXPECTED,
@@ -1311,6 +1321,152 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
     expect(parsed.diagnostics[0].expected).toBe("a readable file");
     expect(parsed.diagnostics[0].got).toContain("does-not-exist.yaml");
     expect(parsed.note).toBe(STRUCTURAL_ONLY_NOTE);
+  });
+
+  describe("bounded and piped inputs", () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "review-report-input-"));
+    });
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it.each(["file", "stdin"])(
+      "exits 2 for a %s over the read limit, with the JSON envelope under --format json",
+      (source) => {
+        // A valid return followed by a comment, so only the size is wrong.
+        const input = `${stringifyYaml(validDoc())}# ${"x".repeat(8 * 1024 * 1024)}`;
+        const file = join(dir, "big.yaml");
+        writeFileSync(file, input);
+        const arg = source === "file" ? file : "-";
+        const stdin = source === "file" ? undefined : input;
+        const words = `${source === "file" ? file : "stdin"} is over the read limit of 8388608 bytes (8 MiB)`;
+
+        const text = run([arg], stdin);
+        expect(text.status).toBe(2);
+        expect(text.stdout).toBe("");
+        expect(text.stderr).toContain(words);
+
+        const json = run([arg, "--format", "json"], stdin);
+        expect(json.status).toBe(2);
+        expect(json.stderr).toBe("");
+        expect(JSON.parse(json.stdout)).toEqual({
+          valid: false,
+          diagnostics: [
+            { path: "<file>", expected: "a readable file", got: words },
+          ],
+          warnings: [],
+          note: STRUCTURAL_ONLY_NOTE,
+        });
+      },
+    );
+
+    // The writer blocks in its open until the reader arrives, then writes and
+    // is gone at once.
+    it.skipIf(process.platform === "win32")(
+      "reads a named pipe whose writer already waits",
+      async () => {
+        const pipe = join(dir, "pipe");
+        execFileSync("mkfifo", [pipe]);
+        const writer = spawn(
+          process.execPath,
+          [
+            "-e",
+            `const fs = require("node:fs");
+             const text = fs.readFileSync(process.argv[2]);
+             fs.writeSync(1, "ready");
+             fs.writeFileSync(process.argv[1], text);`,
+            pipe,
+            join(FIXTURES_DIR, "valid.yaml"),
+          ],
+          { stdio: ["ignore", "pipe", "ignore"], timeout: 25_000 },
+        );
+        await new Promise((done) => writer.stdout.once("data", done));
+        await new Promise((done) => setTimeout(done, 300));
+        // Pauses after the open, so the writer is done and gone by then.
+        const preload = join(dir, "pause-after-open.mjs");
+        writeFileSync(
+          preload,
+          `import fs from "node:fs";
+           import { syncBuiltinESMExports } from "node:module";
+           const { openSync } = fs;
+           fs.openSync = (path, ...rest) => {
+             const fd = openSync(path, ...rest);
+             if (path === ${JSON.stringify(pipe)}) {
+               Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+             }
+             return fd;
+           };
+           syncBuiltinESMExports();`,
+        );
+        const result = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--import",
+            pathToFileURL(preload).href,
+            "src/cli.ts",
+            "validate-review-report",
+            pipe,
+          ],
+          { cwd: PACKAGE_DIR, encoding: "utf8", timeout: 15_000 },
+        );
+        writer.kill();
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain("Structurally valid reviewer return.");
+      },
+      40_000,
+    );
+
+    // An operator can name a pipe (`<(command)` is /dev/fd/N). The writer is
+    // slower than the reader in both rows.
+    it.skipIf(process.platform === "win32").each([
+      ["a named pipe opened for writing later", false],
+      ["an inherited non-blocking pipe without data yet", true],
+    ])(
+      "waits for %s",
+      async (_label, inherited) => {
+        const pipe = join(dir, "pipe");
+        execFileSync("mkfifo", [pipe]);
+        const reader = inherited
+          ? openSync(pipe, constants.O_RDONLY | constants.O_NONBLOCK)
+          : undefined;
+        let writer = inherited ? openSync(pipe, "w") : undefined;
+        const child = spawn(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "src/cli.ts",
+            "validate-review-report",
+            inherited ? "/dev/fd/3" : pipe,
+          ],
+          {
+            cwd: PACKAGE_DIR,
+            stdio: ["ignore", "pipe", "pipe", reader ?? "ignore"],
+            timeout: 25_000,
+          },
+        );
+        let output = "";
+        child.stdout!.on("data", (chunk) => (output += String(chunk)));
+        child.stderr!.on("data", (chunk) => (output += String(chunk)));
+        const closed = new Promise<number | null>((done) =>
+          child.on("close", done),
+        );
+        if (reader !== undefined) closeSync(reader);
+        await new Promise((done) => setTimeout(done, 3_000));
+        const written = fixture("valid.yaml");
+        // Non-blocking, so a child that is already gone fails the test, not hangs it.
+        writer ??= openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK);
+        writeSync(writer, written);
+        closeSync(writer);
+        expect(await closed, output).toBe(0);
+        expect(output).toContain("Structurally valid reviewer return.");
+      },
+      30_000,
+    );
   });
 
   it("exits 2 for an unknown --format value, printing the note too (fix-round, review finding L5)", () => {

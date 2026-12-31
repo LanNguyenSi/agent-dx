@@ -9,6 +9,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readInstalledManifest, runInit } from "../src/init.js";
 import { DEFAULT_MODELS } from "../src/models.js";
 import { OPERATOR_HOME_ENV } from "../src/operator-manifest.js";
+import { FileTooLargeError, MAX_READ_BYTES } from "../src/read-bounded.js";
 import { SymlinkRefusedError, TargetFs } from "../src/target-fs.js";
 import { runUninstall } from "../src/uninstall.js";
 
@@ -172,6 +174,33 @@ describe("TargetFs", () => {
     expect(() => fs.readText(join(repo, "link.txt"))).toThrow(
       SymlinkRefusedError,
     );
+  });
+
+  it("readText takes a file of exactly the limit and refuses one byte more, naming file and limit", () => {
+    const fs = new TargetFs(repo);
+    const file = join(repo, "big.txt");
+    writeFileSync(file, "");
+    truncateSync(file, MAX_READ_BYTES);
+    expect(fs.readText(file)).toHaveLength(8 * 1024 * 1024);
+
+    truncateSync(file, MAX_READ_BYTES + 1);
+    let error: unknown;
+    try {
+      fs.readText(file);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(FileTooLargeError);
+    expect(error).toMatchObject({ path: file, limitBytes: 8 * 1024 * 1024 });
+    expect((error as Error).message).toBe(
+      `${file} is over the read limit of 8388608 bytes (8 MiB)`,
+    );
+  });
+
+  it("readText returns non-ASCII text of several read buffers unchanged", () => {
+    const text = `\uFEFF${"a\u00e4\u20ac\u{1F600}".repeat(30_000)}`;
+    writeFileSync(join(repo, "long.txt"), text);
+    expect(new TargetFs(repo).readText(join(repo, "long.txt"))).toBe(text);
   });
 
   it("writeText refuses a file link, a dangling link, and a linked parent, leaving the outside untouched", () => {

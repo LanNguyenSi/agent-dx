@@ -1,6 +1,6 @@
 import { parse as parseToml } from "@iarna/toml";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,11 @@ import {
 } from "./init.js";
 import type { Profile, Role } from "./models.js";
 import { DEFAULT_MODELS, rolesForProfile } from "./models.js";
+import {
+  FileTooLargeError,
+  OVER_READ_LIMIT,
+  readTextBounded,
+} from "./read-bounded.js";
 import { compareRoutingState } from "./routing-state.js";
 import { readRunPointer, runGit } from "./run-pointer.js";
 import type {
@@ -29,6 +34,7 @@ import {
   operatorManifestState,
   updateOperatorManifest,
 } from "./operator-manifest.js";
+import { SymlinkRefusedError, TargetFs } from "./target-fs.js";
 
 /**
  * A target's status against the operator's registry. `drift` takes
@@ -299,30 +305,21 @@ function resolvedModel(
 /**
  * Relative paths (from the repo manifest's `files` ledger) whose on-disk
  * sha256 no longer matches the recorded hash, or that are missing/not a
- * regular file on disk. Empty when the target is clean of drift.
+ * regular file on disk. A symbolic link at or above such a path, and a file
+ * over the read limit, count as drift too and are not read: the kit writes
+ * neither. Empty when the target is clean of drift.
  */
 function computeDriftFiles(targetPath: string, manifest: Manifest): string[] {
+  const fs = new TargetFs(targetPath);
   const drifted: string[] = [];
   for (const [relativePath, recordedHash] of Object.entries(manifest.files)) {
-    const filePath = join(targetPath, relativePath);
-    let isFile = false;
-    try {
-      isFile = existsSync(filePath) && statSync(filePath).isFile();
-    } catch {
-      isFile = false;
-    }
-    if (!isFile) {
-      drifted.push(relativePath);
-      continue;
-    }
-    // A file that exists and stat's as a regular file can still fail to
-    // read (permissions, a race with something else removing it, ...). A
-    // read failure means this path's drift status against the recorded
-    // hash cannot be verified, so it is counted as drift rather than
-    // aborting the whole target (and the rest of the registry).
+    // Any failure to read (missing, not a regular file, a refused link, no
+    // permission, ...) means the recorded hash cannot be verified, so the
+    // path is counted as drift rather than aborting the whole target (and
+    // the rest of the registry).
     let content: string;
     try {
-      content = readFileSync(filePath, "utf8");
+      content = fs.readText(join(targetPath, relativePath));
     } catch {
       drifted.push(relativePath);
       continue;
@@ -344,7 +341,7 @@ const DEFAULT_KNOWLEDGE_PATH = "docs/okf";
 function readRawKnowledge(targetPath: string): unknown {
   try {
     const parsed: unknown = JSON.parse(
-      readFileSync(join(targetPath, MANIFEST_PATH), "utf8"),
+      new TargetFs(targetPath).readText(join(targetPath, MANIFEST_PATH)),
     );
     if (typeof parsed !== "object" || parsed === null) return undefined;
     return (parsed as Record<string, unknown>).knowledge;
@@ -447,11 +444,13 @@ export interface CodexBudgetInputs {
 /** One layer's read of its Codex `config.toml`: `{ parseError }` when the
  * file is present but doctor's TOML 0.5 parser cannot read it (a syntax
  * error, a key set twice, or a TOML 1.0 / 1.1 form Codex may accept);
+ * `{ refused }` when doctor does not read the file, with the reason;
  * `{ value }` when it
  * parses and the top-level `project_doc_max_bytes` key is set (a key
  * inside a `[table]` header is a different key and does not count);
  * `undefined` when the file is absent or sets no top-level key. */
-type CodexConfigRead = { value: unknown } | { parseError: string } | undefined;
+type CodexConfigRead =
+  { value: unknown } | { parseError: string } | { refused: string } | undefined;
 
 /**
  * Reads one Codex `config.toml` with a TOML parser ({@link parseToml},
@@ -462,15 +461,17 @@ type CodexConfigRead = { value: unknown } | { parseError: string } | undefined;
  * rejected by Codex, which may load it. Only the top-level
  * `project_doc_max_bytes` key counts; its parsed value is returned
  * untouched and what Codex makes of it is decided in
- * {@link decideCodexBudgetValue}. A file that cannot be read at all is
- * treated as absent.
+ * {@link decideCodexBudgetValue}. `read` fetches the text; a file it refuses
+ * as a symbolic link or as over the read limit is reported as not read, and
+ * one that cannot be read for any other reason is treated as absent.
  */
-function readCodexProjectDocMaxBytes(configFile: string): CodexConfigRead {
+function readCodexProjectDocMaxBytes(read: () => string): CodexConfigRead {
   let text: string;
   try {
-    text = readFileSync(configFile, "utf8");
-  } catch {
-    return undefined;
+    text = read();
+  } catch (error) {
+    const refused = refusedReadReason(error);
+    return refused === undefined ? undefined : { refused };
   }
   try {
     const parsed: Record<string, unknown> = parseToml(text);
@@ -480,6 +481,19 @@ function readCodexProjectDocMaxBytes(configFile: string): CodexConfigRead {
   } catch (error) {
     return { parseError: parseTomlFirstLine(error) };
   }
+}
+
+/** Why doctor did not read a file that is there: a symbolic link in the
+ * target, or a size over the read limit. `undefined` for any other error. */
+function refusedReadReason(error: unknown): string | undefined {
+  if (error instanceof SymlinkRefusedError) {
+    return error.linkPath === error.requestedPath
+      ? "it is a symbolic link"
+      : `it lies behind the symbolic link ${error.linkPath}`;
+  }
+  return error instanceof FileTooLargeError
+    ? `it is ${OVER_READ_LIMIT}`
+    : undefined;
 }
 
 /** The first line of a TOML parser error, without the source excerpt the
@@ -548,7 +562,9 @@ function describeCodexValue(value: unknown): string {
  * applies: `budget` is a winning positive byte count and its layer;
  * `zero` means the winning value is `0`, and Codex then loads no project
  * instruction file at all; `unknown` means doctor cannot tell the budget
- * of the winning layer (its TOML 0.5 parser cannot read the file, or the
+ * of the winning layer (doctor does not read the file because it is a
+ * symbolic link in the target or over the read limit, its TOML 0.5 parser
+ * cannot read the file, or the
  * value is outside the integer range doctor reads exactly), `reason`
  * says why, and no size comparison is made; `reject` means Codex refuses
  * to load that config file because of its unusable value, and `reason`
@@ -582,22 +598,39 @@ function resolveCodexBudget(
   inputs: CodexBudgetInputs,
 ): CodexBudgetDecision {
   const codexHome = inputs.env["CODEX_HOME"];
-  const layers: Array<{ configFile: string; source: CodexBudgetSource }> = [
+  const projectFile = join(targetPath, ".codex", "config.toml");
+  const userFile = join(
+    codexHome ? codexHome : join(inputs.homeDir, ".codex"),
+    "config.toml",
+  );
+  // The project file belongs to the repository, so no link is followed to it;
+  // the user file is the operator's own.
+  const layers: Array<{
+    configFile: string;
+    source: CodexBudgetSource;
+    read: () => string;
+  }> = [
     {
-      configFile: join(targetPath, ".codex", "config.toml"),
+      configFile: projectFile,
       source: "project config",
+      read: () => new TargetFs(targetPath).readText(projectFile),
     },
     {
-      configFile: join(
-        codexHome ? codexHome : join(inputs.homeDir, ".codex"),
-        "config.toml",
-      ),
+      configFile: userFile,
       source: "user config",
+      read: () => readTextBounded(userFile),
     },
   ];
   for (const layer of layers) {
-    const read = readCodexProjectDocMaxBytes(layer.configFile);
+    const read = readCodexProjectDocMaxBytes(layer.read);
     if (read === undefined) continue;
+    if ("refused" in read) {
+      return {
+        kind: "unknown",
+        source: layer.source,
+        reason: `doctor did not read the ${layer.source} file ${layer.configFile}: ${read.refused}`,
+      };
+    }
     if ("parseError" in read) {
       return {
         kind: "unknown",
@@ -644,17 +677,6 @@ function firstLostHeading(content: string, budget: number): string | null {
   return null;
 }
 
-/** Whether `path` names a regular file, like Codex's own per-directory
- * `is_file` check: anything else (no entry, a directory, ...) is not an
- * instruction file. */
-function isRegularFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
 /**
  * One warning per target whose manifest selects the `codex` harness and
  * whose root Codex instruction file -- `AGENTS.override.md` when it is a
@@ -671,7 +693,9 @@ function isRegularFile(path: string): boolean {
  * cannot read the file, which Codex's TOML 1.1 reader may load, or the
  * value is outside the integer range doctor reads exactly), and the
  * warning says so, with the file's size and the default budget for
- * context and no size comparison. Absent file, other harnesses and files
+ * context and no size comparison. An instruction file that is a symbolic
+ * link or over the read limit is not read, and the warning says that the
+ * budget was not checked. Absent file, other harnesses and files
  * within the budget warn nothing; like the knowledge warnings this never changes
  * `status` or the doctor exit code. The check assumes Codex trusts the
  * project. Profiles, the system layer, managed layers and `-c` session
@@ -684,21 +708,23 @@ function computeCodexBudgetWarnings(
   inputs: CodexBudgetInputs,
 ): string[] {
   if (!manifest.harnesses.includes("codex")) return [];
-  const overrideFile = join(targetPath, "AGENTS.override.md");
-  const hasOverride = isRegularFile(overrideFile);
-  const instructionFile = hasOverride
-    ? overrideFile
-    : join(targetPath, "AGENTS.md");
+  const fs = new TargetFs(targetPath);
+  let name = "AGENTS.override.md";
   let content: Buffer;
   try {
-    content = readFileSync(instructionFile);
-  } catch {
-    return [];
+    // Codex takes the override only when it is a regular file.
+    if (fs.kind(join(targetPath, name)) !== "file") name = "AGENTS.md";
+    content = fs.readBytes(join(targetPath, name));
+  } catch (error) {
+    const refused = refusedReadReason(error);
+    return refused === undefined
+      ? []
+      : [`codex budget: not checked for ${name}: ${refused}`];
   }
   const decision = resolveCodexBudget(targetPath, inputs);
   if (decision.kind === "unknown") {
     return [
-      `codex budget: ${decision.reason}; the budget from this layer is unknown, so no size comparison is made (${hasOverride ? "AGENTS.override.md" : "AGENTS.md"} is ${content.length} bytes, the default budget is ${CODEX_PROJECT_DOC_MAX_BYTES_DEFAULT} bytes)`,
+      `codex budget: ${decision.reason}; the budget from this layer is unknown, so no size comparison is made (${name} is ${content.length} bytes, the default budget is ${CODEX_PROJECT_DOC_MAX_BYTES_DEFAULT} bytes)`,
     ];
   }
   if (decision.kind === "reject") {
@@ -708,7 +734,7 @@ function computeCodexBudgetWarnings(
   }
   if (decision.kind === "zero") {
     return [
-      `codex budget: ${hasOverride ? "AGENTS.override.md" : "AGENTS.md"} is never loaded: the ${decision.source} file ${decision.configFile} sets project_doc_max_bytes = 0, and Codex loads no project instruction file at all`,
+      `codex budget: ${name} is never loaded: the ${decision.source} file ${decision.configFile} sets project_doc_max_bytes = 0, and Codex loads no project instruction file at all`,
     ];
   }
   const size = content.length;
@@ -716,7 +742,7 @@ function computeCodexBudgetWarnings(
   const lost = firstLostHeading(content.toString("utf8"), decision.bytes);
   return [
     [
-      `codex budget: ${hasOverride ? "AGENTS.override.md" : "AGENTS.md"} is ${size} bytes, over the ${decision.bytes}-byte project_doc_max_bytes budget from ${decision.source}`,
+      `codex budget: ${name} is ${size} bytes, over the ${decision.bytes}-byte project_doc_max_bytes budget from ${decision.source}`,
       lost === null
         ? "Codex silently truncates the file and no heading starts at or after the budget, so no heading is lost entirely"
         : `Codex silently truncates the file; first heading lost entirely: "${lost}"`,

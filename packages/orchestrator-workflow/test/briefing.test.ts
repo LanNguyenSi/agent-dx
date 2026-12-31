@@ -4,7 +4,11 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
+  closeSync,
+  constants,
+  openSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -1507,6 +1511,32 @@ describe("parseBriefingRules and loadBriefingRules", () => {
     );
   });
 
+  it.each([
+    ["the default file", ".ai/workflow/briefing-rules.json"],
+    ["a directory above it", ".ai/workflow"],
+  ])(
+    "refuses a symbolic link at %s and follows one the operator names",
+    (_label, linked) => {
+      const cwd = mkdtempSync(join(dir, "linked-"));
+      const real = join(cwd, "real");
+      mkdirSync(join(real, ".ai/workflow"), { recursive: true });
+      writeFileSync(
+        join(real, DEFAULT_RULES_PATH),
+        JSON.stringify({ rules: [rule] }),
+      );
+      const repo = join(cwd, "repo");
+      mkdirSync(join(repo, linked, ".."), { recursive: true });
+      symlinkSync(join(real, linked), join(repo, linked));
+      expect(() => loadBriefingRules(undefined, repo)).toThrow(
+        `Refusing to follow the symbolic link ${join(repo, linked)}`,
+      );
+      expect(() => loadBriefingRules(undefined, repo)).toThrow(
+        BriefingRulesError,
+      );
+      expect(loadBriefingRules(DEFAULT_RULES_PATH, repo)).toEqual([rule]);
+    },
+  );
+
   it("fails when a given path does not exist, whatever the default holds", () => {
     expect(() => loadBriefingRules("nope.json", dir)).toThrow(
       "could not read rules file",
@@ -1708,6 +1738,90 @@ describe(
 
     const valid = stringifyYaml(briefing("implementer"));
     const invalid = stringifyYaml(without(briefing("implementer"), "goal"));
+
+    it.each(["file", "stdin", "rules file"])(
+      "exits 2 for a %s over the read limit, with the JSON envelope under --format json",
+      (source) => {
+        const padding = " ".repeat(8 * 1024 * 1024);
+        const big = write(
+          "big",
+          source === "rules file"
+            ? `{"rules": []}${padding}`
+            : `${valid}${padding}`,
+        );
+        const [args, input] =
+          source === "stdin"
+            ? [["-"], `${valid}${padding}`]
+            : source === "file"
+              ? [[big], undefined]
+              : [["--rules", big, write("small.yaml", valid)], undefined];
+        const words = `${source === "stdin" ? "stdin" : big} is over the read limit of 8388608 bytes (8 MiB)`;
+
+        const text = run(args, { input });
+        expect(text.status).toBe(2);
+        expect(text.stdout).toBe("");
+        expect(text.stderr).toContain(words);
+
+        const json = run([...args, "--format", "json"], { input });
+        expect(json.status).toBe(2);
+        expect(json.stderr).toBe("");
+        const envelope = JSON.parse(json.stdout);
+        expect(envelope.valid).toBe(false);
+        expect(envelope.diagnostics).toEqual([
+          {
+            path: source === "rules file" ? "<rules>" : "<file>",
+            expected: expect.any(String),
+            got: expect.stringContaining(words),
+          },
+        ]);
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "reads the briefing and the rules file from pipes the operator names",
+      () => {
+        const rules = write(
+          "piped-rules.json",
+          JSON.stringify({
+            rules: [
+              {
+                roles: ["implementer"],
+                require: { field: "no_such_field" },
+                message: "from the piped rules",
+              },
+            ],
+          }),
+        );
+        const result = spawnSync(
+          "sh",
+          [
+            "-c",
+            `mkfifo rules.pipe briefing.pipe || exit 9
+             cat "$1" > rules.pipe & cat "$2" > briefing.pipe &
+             shift 2; exec "$@"`,
+            "sh",
+            rules,
+            write("piped.yaml", valid),
+            process.execPath,
+            ...["--import", tsxLoader, cli, "validate-briefing"],
+            ...["--rules", "rules.pipe", "briefing.pipe"],
+          ],
+          { cwd: dir, encoding: "utf8", timeout: 25_000 },
+        );
+        // Lets a writer go whose pipe the command did not open.
+        for (const pipe of ["rules.pipe", "briefing.pipe"]) {
+          closeSync(
+            openSync(
+              join(dir, pipe),
+              constants.O_RDONLY | constants.O_NONBLOCK,
+            ),
+          );
+        }
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stdout).toContain("(1 issue)");
+        expect(result.stdout).toContain("from the piped rules");
+      },
+    );
 
     it("exits 0 for a valid briefing and prints the verdict and the note to stdout", () => {
       const result = run([write("valid.yaml", valid)]);

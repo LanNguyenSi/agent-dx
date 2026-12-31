@@ -38,6 +38,8 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 
+import { readBytesBounded } from "./read-bounded.js";
+
 export const POINTER_REL = ".ai/run";
 const GOAL_FILE = "00-goal.md";
 const POINTER_READ_LIMIT = 65536;
@@ -354,7 +356,7 @@ export function planPointer(
   }
   let previousBytes: Buffer;
   try {
-    previousBytes = readWholeFile(file);
+    previousBytes = readBytesBounded(file, { noFollow: true });
   } catch (error) {
     throw new RunCommandError(`${file} cannot be read: ${message(error)}`);
   }
@@ -367,23 +369,6 @@ export function planPointer(
     previousMode: st.mode & 0o7777,
     createsAi,
   };
-}
-
-/** The whole content of a regular file, never through a symbolic link. */
-function readWholeFile(file: string): Buffer {
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const chunks: Buffer[] = [];
-    const buffer = Buffer.alloc(POINTER_READ_LIMIT);
-    for (;;) {
-      const n = readSync(fd, buffer, 0, buffer.length, null);
-      if (n === 0) break;
-      chunks.push(Buffer.from(buffer.subarray(0, n)));
-    }
-    return Buffer.concat(chunks);
-  } finally {
-    closeSync(fd);
-  }
 }
 
 /** Re-checks `.ai` right before a write: a real directory inside the worktree. */

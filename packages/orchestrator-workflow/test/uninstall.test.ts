@@ -8,6 +8,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -269,6 +270,38 @@ describe("damaged fences and missing installs", () => {
       );
     },
   );
+});
+
+describe("files over the read limit", () => {
+  const OVER = 8 * 1024 * 1024 + 1;
+
+  it.each(["AGENTS.md", "CLAUDE.md"])(
+    "%s stops the run before anything is removed",
+    (name) => {
+      initAll();
+      truncateSync(join(target, name), OVER);
+      const before = readdirSync(target, { recursive: true }).sort();
+      expect(() => runUninstall({ targetDir: target })).toThrow(
+        `${join(target, name)} is over the read limit of 8388608 bytes`,
+      );
+      expect(readdirSync(target, { recursive: true }).sort()).toEqual(before);
+    },
+  );
+
+  it("a kit file is kept as locally edited, and removed with force", () => {
+    initAll();
+    const kitFile = join(target, ".claude", "agents", "reviewer.md");
+    const manifest = join(target, ".ai", "workflow", "manifest.json");
+    const recorded = readFileSync(manifest);
+    truncateSync(kitFile, OVER);
+    expect(runUninstall({ targetDir: target }).kept).toEqual([kitFile]);
+    expect(existsSync(kitFile)).toBe(true);
+
+    mkdirSync(join(target, ".ai", "workflow"), { recursive: true });
+    writeFileSync(manifest, recorded);
+    runUninstall({ targetDir: target, force: true });
+    expect(existsSync(kitFile)).toBe(false);
+  });
 });
 
 describe("cli", () => {

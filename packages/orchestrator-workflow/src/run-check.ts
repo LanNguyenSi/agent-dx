@@ -1,7 +1,12 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
 import { escapeControlChars, escapeJsonOutput } from "./briefing.js";
+import {
+  MAX_READ_BYTES,
+  OVER_READ_LIMIT,
+  readTextBounded,
+} from "./read-bounded.js";
 import {
   parseGoalMarkers,
   requiredRunFiles,
@@ -250,7 +255,7 @@ export function checkRun(
   }
   if (goalIsFile) {
     try {
-      goalText = readFileSync(goalPath, "utf8");
+      goalText = readTextBounded(goalPath);
     } catch (error) {
       throw new RunCheckInputError(
         `cannot read ${goalPath}: ${error instanceof Error ? error.message : String(error)}`,
@@ -284,9 +289,11 @@ export function checkRun(
 
   for (const name of requiredRunFiles(mode)) {
     if (name === GOAL_FILE && goalText !== null) continue;
-    let state: "ok" | "missing" | "not-file" = "ok";
+    let state: "ok" | "missing" | "not-file" | "too-large" = "ok";
     try {
-      state = statSync(join(runDir, name)).isFile() ? "ok" : "not-file";
+      const stat = statSync(join(runDir, name));
+      if (!stat.isFile()) state = "not-file";
+      else if (stat.size > MAX_READ_BYTES) state = "too-large";
     } catch (error) {
       if (errorCode(error) !== "ENOENT") {
         throw new RunCheckInputError(
@@ -295,7 +302,15 @@ export function checkRun(
       }
       state = "missing";
     }
-    if (state !== "ok") {
+    if (state === "too-large") {
+      fileFindings.push({
+        file: name,
+        line: null,
+        marker: null,
+        code: "file-too-large",
+        message: `${name} is ${OVER_READ_LIMIT}`,
+      });
+    } else if (state !== "ok") {
       fileFindings.push({
         file: name,
         line: null,
