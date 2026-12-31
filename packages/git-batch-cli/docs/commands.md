@@ -101,6 +101,8 @@ The plain-text `status` row keeps the existing columns in place and appends the 
 
 Shows only repositories that currently have local changes. A repository whose status cannot be read is listed as well, with `outcome=error` and the git message in `error`; any `error` outcome exits 1, with or without `--strict`. A symbolic link that names a repository is listed too, with `outcome=skipped_symlink`: its clean state was never read, so it is reported rather than left out (see [Symbolic links below the root](#symbolic-links-below-the-root)). Under `--strict` only the repositories with local changes and the unreadable ones make the run fail.
 
+When repositories were found and none of them has local changes, `dirty` prints `No repositories with local changes found.` and exits 0; the run says `No git repositories found on this level.` only when there is no repository to ask (an empty level, or an `--only` that matches none), like every other command.
+
 ```bash
 git-batch dirty ~/git
 ```

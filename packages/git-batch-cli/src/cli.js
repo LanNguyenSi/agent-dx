@@ -109,7 +109,7 @@ async function main(argv = process.argv.slice(2), io = defaultIo()) {
     return exitCode;
   }
 
-  printResults(parsed.command, results, io);
+  printResults(parsed.command, results, io, repos.length);
   return exitCode;
 }
 
@@ -2443,8 +2443,14 @@ function skippedRepoText(entry) {
   return `${terminalSafe(entry.repo)}: outcome=${SKIPPED_SYMLINK_OUTCOME} path=${formatTextValue(entry.path)}`;
 }
 
-function printResults(command, results, io) {
-  if (results.length === 0) {
+// `repoCount` is how many repositories the run discovered, before the command
+// dropped any of them (`dirty` leaves the clean ones out). A caller that does
+// not say takes its rows to be everything found, so the message of an empty
+// level stays the one about the level: a level with only clean repositories
+// is not an empty one, and `dirty` answers for itself below.
+function printResults(command, results, io, repoCount = null) {
+  const discoveredCount = typeof repoCount === "number" ? repoCount : results.length;
+  if (discoveredCount === 0) {
     io.out("No git repositories found on this level.");
     return;
   }
