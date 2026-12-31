@@ -1687,9 +1687,10 @@ function refspecMapsBranch(refspec, branch) {
 //    with a URL wins over the generic one, and a CA path has no neutral value.
 //    It also refuses checkout and merge in a repository with partial clone
 //    settings whose own config includes a file, or whose config or
-//    config.worktree is a symbolic link. A fetch git starts while it writes
-//    files reads the config again, and both ways let the commit being checked
-//    out or merged change what it reads there.
+//    config.worktree is a symbolic link or lies in the worktree outside any
+//    ".git" folder. A fetch git starts while it writes files reads the config
+//    again, and each of these lets the commit being checked out or merged
+//    change what it reads there.
 // 3. The listing is taken again right before every call that is not
 //    read-only (fetch, checkout, merge), and never reused across such a
 //    call: read-only calls share one listing until the next such call.
@@ -1848,17 +1849,40 @@ function isIncludeKey(key) {
   return key === "include.path" || (key.startsWith("includeif.") && key.endsWith(".path"));
 }
 
-// Whether the config or config.worktree git reads for the repository is a
-// symbolic link. In a linked worktree the first lies in the common directory
+// The config and config.worktree git reads for the repository, whether they
+// exist or not. In a linked worktree the first lies in the common directory
 // and the second in the worktree's own git directory.
-function hasLinkedConfig(repoPath) {
+function repositoryConfigFiles(repoPath) {
   // one directory per call, so a line break in a path cannot split it
   const directory = (option) =>
     path.resolve(repoPath, runGit(repoPath, ["rev-parse", option]).stdout.replace(/\n$/, ""));
   return [
     path.join(directory("--git-common-dir"), "config"),
     path.join(directory("--absolute-git-dir"), "config.worktree")
-  ].some((file) => fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink());
+  ];
+}
+
+function hasLinkedConfig(repoPath) {
+  return repositoryConfigFiles(repoPath).some((file) =>
+    fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+  );
+}
+
+// Whether a checkout or merge could write one of them as a file of the commit:
+// it lies in the worktree with no ".git" folder on the way, which git refuses
+// to write in any case of the letters. The native real path on both sides is
+// the name on disk, so a link or another spelling of a folder does not hide
+// the place. A path that cannot be resolved throws: no checkout or merge then.
+function hasConfigInWorktree(repoPath) {
+  const toplevel = runGit(repoPath, ["rev-parse", "--show-toplevel"]).stdout.replace(/\n$/, "");
+  const worktree = path.join(fs.realpathSync.native(toplevel), path.sep);
+  return repositoryConfigFiles(repoPath).some((file) => {
+    const real = path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+    return (
+      real.startsWith(worktree) &&
+      !real.slice(worktree.length).split(path.sep).some((part) => part.toLowerCase() === ".git")
+    );
+  });
 }
 
 const NUL_BYTE = 0;
@@ -1947,6 +1971,12 @@ function parseHookListing(raw, refuse, repoPath, subcommand) {
       throw refuse(
         `its config has partial clone settings and its config or config.worktree is a symbolic link, so ${risk}; ` +
           "replace the link with a regular file"
+      );
+    }
+    if (hasConfigInWorktree(repoPath)) {
+      throw refuse(
+        `its config has partial clone settings and its config or config.worktree lies inside the worktree, so ${risk}; ` +
+          "move the git directory that holds it out of the worktree"
       );
     }
   }

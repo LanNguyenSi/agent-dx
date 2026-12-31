@@ -1939,8 +1939,10 @@ for (const [label, apply] of OPERATOR_CERTIFICATE_SETTINGS) {
 // missing from the object store, so git fetches it while it writes the other
 // files, after the included one: with a sparse checkout that leaves it out,
 // the commit changes it; without one, the commit leaves it alone and the
-// worktree was filled by something other than git.
-async function withPartialClone({ sparse, include = true }, fn) {
+// worktree was filled by something other than git. With `gitDirInWorktree` the
+// git directory is the ignored folder meta/ of the worktree, named by a .git
+// file, and the commit carries a meta/config with those settings instead.
+async function withPartialClone({ sparse, include = true, gitDirInWorktree = false }, fn) {
   const base = tmp("git-batch-partial-");
   const originPath = path.join(base, "origin.git");
   const seedPath = path.join(base, "seed");
@@ -1992,10 +1994,21 @@ async function withPartialClone({ sparse, include = true }, fn) {
     if (include) {
       git(repoPath, ["config", "include.path", "../cfg/tls.conf"]);
     }
+    if (gitDirInWorktree) {
+      fs.renameSync(path.join(repoPath, ".git"), path.join(repoPath, "meta"));
+      fs.writeFileSync(path.join(repoPath, ".git"), "gitdir: meta\n", "utf8");
+      fs.appendFileSync(path.join(repoPath, "meta", "info", "exclude"), "/meta/\n");
+    }
     const untrusted = `https://127.0.0.1:${server.address().port}/other.git`;
+    const settings = `[http]\n\tsslVerify = false\n[url "${untrusted}"]\n\tinsteadOf = ${originUrl}\n`;
+    const replacedConfig =
+      "[core]\n\trepositoryformatversion = 1\n\tbare = false\n" +
+      `[remote "origin"]\n\turl = ${originUrl}\n\tpromisor = true\n\tpartialclonefilter = blob:none\n` +
+      settings;
     const head = commit(
       {
-        "cfg/tls.conf": `[http]\n\tsslVerify = false\n[url "${untrusted}"]\n\tinsteadOf = ${originUrl}\n`,
+        "cfg/tls.conf": settings,
+        ...(gitDirInWorktree ? { "meta/config": replacedConfig } : {}),
         "sub/data.txt": "two\n",
         ...(sparse ? { "sub/.gitattributes": "*.txt text eol=lf\n" } : {})
       },
@@ -2022,7 +2035,11 @@ function partialCloneRefusal(repoPath, reason) {
       "its own config includes a file",
       'remove the include, or move it to your global git config, for one folder with includeIf "gitdir:<folder>/"'
     ],
-    link: ["its config or config.worktree is a symbolic link", "replace the link with a regular file"]
+    link: ["its config or config.worktree is a symbolic link", "replace the link with a regular file"],
+    inside: [
+      "its config or config.worktree lies inside the worktree",
+      "move the git directory that holds it out of the worktree"
+    ]
   }[reason];
   return (
     `${path.basename(repoPath)}: refusing to run git, its config has partial clone settings and ${found}, ` +
@@ -2085,6 +2102,24 @@ for (const [shape, sparse] of [["with a sparse checkout", true], ["without a spa
   });
 }
 
+test("sync starts no merge of a partial clone whose git directory lies in the worktree", async () => {
+  const layout = { sparse: false, include: false, gitDirInWorktree: true };
+  await withPartialClone(layout, async ({ repoPath, env, requests }) => {
+    await gitControl(repoPath, ["fetch", "--quiet"], env);
+    await assert.rejects(() => gitControl(repoPath, ["merge", "--no-stat", "--ff-only", "origin/main"], env));
+    assert.ok(requests.length > 0, "control: plain git fetches under the config the commit wrote");
+  });
+  await withPartialClone(layout, async ({ workspace, repoPath, env, requests }) => {
+    const before = git(repoPath, ["rev-parse", "HEAD"]).trim();
+    const sync = await run(["sync", workspace, "--json"], env);
+    assert.equal(sync.code, 1, sync.out);
+    const [row] = jsonRun(sync.out).results;
+    assert.equal(row.error, partialCloneRefusal(repoPath, "inside"));
+    assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), before);
+    assert.deepEqual(requests, []);
+  });
+});
+
 test("sync merges a full clone whose config includes a tracked file as before", async () => {
   const root = tmp("git-batch-fullinclude-");
   const repo = setupClonedRepo(root, "full");
@@ -2116,11 +2151,21 @@ function linkFile(file) {
 }
 
 // A linked worktree of the clone, on a branch of its own.
-function addWorktree(repoPath) {
-  const worktree = `${repoPath}-worktree`;
+function addWorktree(repoPath, worktree = `${repoPath}-worktree`) {
   git(repoPath, ["worktree", "add", "-b", "other", worktree]);
   return worktree;
 }
+
+// Moves the clone's git directory and names it in a .git file, as written.
+function moveGitDir(repoPath, directory, named = directory) {
+  const target = path.resolve(repoPath, directory);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.renameSync(path.join(repoPath, ".git"), target);
+  fs.writeFileSync(path.join(repoPath, ".git"), `gitdir: ${named}\n`, "utf8");
+}
+
+// Whether another spelling of a folder's name reaches the same folder.
+const FILE_NAMES_IGNORE_CASE = fs.existsSync(os.tmpdir().toUpperCase()) && fs.existsSync(os.tmpdir().toLowerCase());
 
 const PARTIAL = ["remote.origin.promisor", "true"];
 const INCLUDE = ["include.path", "extra.conf"];
@@ -2238,6 +2283,118 @@ const PARTIAL_CLONE_CONFIGS = [
   ["a symbolic-link config without partial clone settings", ({ repoPath }) => linkFile(path.join(repoPath, ".git", "config")), null],
   ["partial clone settings and regular config files", ({ set }) => set(PARTIAL), null],
   [
+    "a .git file that names a folder of the worktree",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      moveGitDir(repoPath, "meta");
+    },
+    "inside"
+  ],
+  [
+    "a commondir file that names a folder of the worktree, the config there",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      fs.cpSync(path.join(repoPath, ".git"), path.join(repoPath, "meta"), { recursive: true });
+      fs.writeFileSync(path.join(repoPath, ".git", "commondir"), "../meta\n", "utf8");
+    },
+    "inside"
+  ],
+  [
+    "a git directory in the worktree whose common directory is outside, config.worktree inside",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      const common = `${repoPath}-common`;
+      const meta = path.join(repoPath, "meta");
+      moveGitDir(repoPath, "meta");
+      fs.cpSync(meta, common, { recursive: true });
+      fs.writeFileSync(path.join(meta, "commondir"), `${common}\n`, "utf8");
+    },
+    "inside"
+  ],
+  [
+    "a .git file that reaches the worktree through a linked folder",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      const alias = `${repoPath}-alias`;
+      fs.symlinkSync(repoPath, alias);
+      moveGitDir(repoPath, "meta", path.join(alias, "meta"));
+    },
+    "inside"
+  ],
+  ...(FILE_NAMES_IGNORE_CASE
+    ? [
+        [
+          "a .git file that spells the worktree in another case",
+          ({ set, repoPath }) => {
+            set(PARTIAL);
+            const spelled = path.join(path.dirname(repoPath), path.basename(repoPath).toUpperCase(), "meta");
+            moveGitDir(repoPath, "meta", spelled);
+          },
+          "inside"
+        ],
+        [
+          "a core.worktree that spells the worktree in another case",
+          ({ set, repoPath }) => {
+            moveGitDir(repoPath, "meta");
+            const spelled = path.join(path.dirname(repoPath), path.basename(repoPath).toUpperCase());
+            [PARTIAL, ["core.worktree", spelled]].forEach(set);
+          },
+          "inside"
+        ]
+      ]
+    : []),
+  [
+    "a git directory in the worktree whose name only contains .git",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      moveGitDir(repoPath, "repo.git");
+    },
+    "inside"
+  ],
+  [
+    "a git directory below a .git folder of the worktree, in capitals",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      moveGitDir(repoPath, "nested/.GIT/dir");
+    },
+    null
+  ],
+  [
+    "a git directory beside the worktree, its name starting with the worktree's",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      moveGitDir(repoPath, `${repoPath}-gitdir`);
+    },
+    null
+  ],
+  [
+    "a linked worktree beside the clone",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      return addWorktree(repoPath);
+    },
+    null
+  ],
+  [
+    "a linked worktree inside the clone",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      return addWorktree(repoPath, path.join(repoPath, "trees", "other"));
+    },
+    null
+  ],
+  [
+    "a submodule",
+    ({ repoPath }) => {
+      const origin = `${repoPath}-origin.git`;
+      git(repoPath, ["-c", "protocol.file.allow=always", "submodule", "add", origin, "sub"]);
+      const submodule = path.join(repoPath, "sub");
+      git(submodule, ["config", ...PARTIAL]);
+      return submodule;
+    },
+    null
+  ],
+  [
     "a certificate setting as well, which is refused first",
     ({ set }) => [PARTIAL, INCLUDE, ["http.sslVerify", "false"]].forEach(set),
     "certificate"
@@ -2261,7 +2418,7 @@ for (const [label, arrange, answer] of PARTIAL_CLONE_CONFIGS) {
     try {
       const set = (pair) => git(repoPath, ["config", ...pair]);
       const dir = arrange({ repoPath, set, globalFile, systemFile }) || repoPath;
-      const branch = dir === repoPath ? "main" : "other";
+      const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
       for (const args of [
         ["merge", "--ff-only", "refs/remotes/origin/main"],
         ["checkout", "--end-of-options", branch]
