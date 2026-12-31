@@ -433,6 +433,11 @@ test("a level of clean repositories is not a level without repositories (table)"
     assert.deepEqual(lines, [expected], label);
   }
 
+  // without a repository count, the rows are what was found
+  const listed = [];
+  printResults("list", [], { out: (line) => listed.push(line) });
+  assert.deepEqual(listed, [EMPTY_LEVEL]);
+
   // The same run where a machine reads it: nothing about the answer changed,
   // the repository is still counted and the rows stay empty.
   const jsonLines = [];

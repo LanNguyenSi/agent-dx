@@ -1685,6 +1685,12 @@ function refspecMapsBranch(refspec, branch) {
 //    config has a setting that changes how the server certificate is checked
 //    (CERTIFICATE_CHECK_SETTINGS). A -c pair cannot override those: a key
 //    with a URL wins over the generic one, and a CA path has no neutral value.
+//    It also refuses checkout and merge in a repository with partial clone
+//    settings whose own config includes a file, or whose config or
+//    config.worktree is a symbolic link or lies in the worktree outside any
+//    ".git" folder. A fetch git starts while it writes files reads the config
+//    again, and each of these lets the commit being checked out or merged
+//    change what it reads there.
 // 3. The listing is taken again right before every call that is not
 //    read-only (fetch, checkout, merge), and never reused across such a
 //    call: read-only calls share one listing until the next such call.
@@ -1822,6 +1828,63 @@ const CERTIFICATE_CHECK_SETTINGS = new Set([
   "sslcipherlist"
 ]);
 
+// The calls that write files of a commit into the worktree and may start a
+// lazy fetch while they do.
+const WORKTREE_WRITING_SUBCOMMANDS = new Set(["checkout", "merge"]);
+
+// A key, lowercased, that sets a repository up for partial clone. Each of the
+// three alone makes git fetch a missing object. A names-only listing shows no
+// value, so promisor=false counts too.
+function isPartialCloneKey(key) {
+  return (
+    key === "extensions.partialclone" ||
+    (key.startsWith("remote.") &&
+      (key.endsWith(".promisor") || key.endsWith(".partialclonefilter")))
+  );
+}
+
+// include.path and includeIf.<condition>.path, lowercased. The condition may
+// not hold: the listing does not say.
+function isIncludeKey(key) {
+  return key === "include.path" || (key.startsWith("includeif.") && key.endsWith(".path"));
+}
+
+// The config and config.worktree git reads for the repository, whether they
+// exist or not. In a linked worktree the first lies in the common directory
+// and the second in the worktree's own git directory.
+function repositoryConfigFiles(repoPath) {
+  // one directory per call, so a line break in a path cannot split it
+  const directory = (option) =>
+    path.resolve(repoPath, runGit(repoPath, ["rev-parse", option]).stdout.replace(/\n$/, ""));
+  return [
+    path.join(directory("--git-common-dir"), "config"),
+    path.join(directory("--absolute-git-dir"), "config.worktree")
+  ];
+}
+
+function hasLinkedConfig(repoPath) {
+  return repositoryConfigFiles(repoPath).some((file) =>
+    fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+  );
+}
+
+// Whether a checkout or merge could write one of them as a file of the commit:
+// it lies in the worktree with no ".git" folder on the way, which git refuses
+// to write in any case of the letters. The native real path on both sides is
+// the name on disk, so a link or another spelling of a folder does not hide
+// the place. A path that cannot be resolved throws: no checkout or merge then.
+function hasConfigInWorktree(repoPath) {
+  const toplevel = runGit(repoPath, ["rev-parse", "--show-toplevel"]).stdout.replace(/\n$/, "");
+  const worktree = path.join(fs.realpathSync.native(toplevel), path.sep);
+  return repositoryConfigFiles(repoPath).some((file) => {
+    const real = path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+    return (
+      real.startsWith(worktree) &&
+      !real.slice(worktree.length).split(path.sep).some((part) => part.toLowerCase() === ".git")
+    );
+  });
+}
+
 const NUL_BYTE = 0;
 const DOT_BYTE = 0x2e;
 
@@ -1831,11 +1894,15 @@ const DOT_BYTE = 0x2e;
 // included and cased as written, and a key without that part (hook.event)
 // stands for the empty name. Measured: git 2.54.0 runs a hook defined that
 // way, git 2.56.1 lists the key and defines no hook from it; the empty name
-// is switched off on both. Throws a refusal, see point 2 above; `fetching`
-// says the listing is for a call that may use the network. That refusal is
-// marked networkOnly: the local calls of the same repository still run.
-function parseHookListing(raw, refuse, fetching) {
+// is switched off on both. Throws a refusal, see point 2 above; `subcommand`
+// is the call the listing is for, none for a shared read-only listing. The
+// certificate refusal is marked networkOnly: the local calls of the same
+// repository still run.
+function parseHookListing(raw, refuse, repoPath, subcommand) {
+  const fetching = FETCHING_SUBCOMMANDS.has(subcommand);
   const names = new Set();
+  let partialClone = false;
+  let ownInclude = false;
   let offset = 0;
   const field = () => {
     const end = raw.indexOf(NUL_BYTE, offset);
@@ -1856,6 +1923,8 @@ function parseHookListing(raw, refuse, fetching) {
     const key = field();
     // latin1 maps every byte to one character: safe for the ASCII tests here
     const section = key.toString("latin1").toLowerCase();
+    partialClone ||= isPartialCloneKey(section);
+    ownInclude ||= isIncludeKey(section) && !OPERATOR_CONFIG_SCOPES.has(scope);
     if (section.startsWith("hook.")) {
       const rest = key.subarray("hook.".length);
       const lastDot = rest.lastIndexOf(DOT_BYTE);
@@ -1888,6 +1957,29 @@ function parseHookListing(raw, refuse, fetching) {
       }
     }
   }
+  if (WORKTREE_WRITING_SUBCOMMANDS.has(subcommand) && partialClone) {
+    // Neither message names a key or a value: both can hold a URL.
+    const risk =
+      "a fetch git starts during a checkout or merge could apply settings that arrived with the new commit";
+    if (ownInclude) {
+      throw refuse(
+        `its config has partial clone settings and its own config includes a file, so ${risk}; ` +
+          'remove the include, or move it to your global git config, for one folder with includeIf "gitdir:<folder>/"'
+      );
+    }
+    if (hasLinkedConfig(repoPath)) {
+      throw refuse(
+        `its config has partial clone settings and its config or config.worktree is a symbolic link, so ${risk}; ` +
+          "replace the link with a regular file"
+      );
+    }
+    if (hasConfigInWorktree(repoPath)) {
+      throw refuse(
+        `its config has partial clone settings and its config or config.worktree lies inside the worktree, so ${risk}; ` +
+          "move the git directory that holds it out of the worktree"
+      );
+    }
+  }
   return [...names].sort();
 }
 
@@ -1914,7 +2006,7 @@ function listingFailure(error) {
   return text.length > LISTING_FAILURE_MAX ? `${text.slice(0, LISTING_FAILURE_MAX)}...` : text;
 }
 
-function readHookListing(repoPath, fetching = false) {
+function readHookListing(repoPath, subcommand) {
   const refuse = (why) => new Error(`${path.basename(repoPath)}: refusing to run git, ${why}`);
   let listing;
   try {
@@ -1928,7 +2020,7 @@ function readHookListing(repoPath, fetching = false) {
     }
     throw refuse(`cannot list the hooks its config defines (${listingFailure(error)})`);
   }
-  return parseHookListing(listing.stdout, refuse, fetching);
+  return parseHookListing(listing.stdout, refuse, repoPath, subcommand);
 }
 
 // Listings shared by read-only calls: repository path to hook names. Dropped
@@ -1939,7 +2031,7 @@ function hookNamesForCall(repoPath, subcommand) {
   if (!READ_ONLY_SUBCOMMANDS.has(subcommand)) {
     // This call may run a hook, move HEAD or change the config: it gets a
     // listing of its own, taken now and not stored.
-    return readHookListing(repoPath, FETCHING_SUBCOMMANDS.has(subcommand));
+    return readHookListing(repoPath, subcommand);
   }
   if (!hookListingCache.has(repoPath)) {
     hookListingCache.set(repoPath, readHookListing(repoPath));
