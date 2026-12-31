@@ -36,6 +36,9 @@ import {
 } from "../src/models.js";
 import { detectHarnesses } from "../src/detect.js";
 import { runUninstall } from "../src/uninstall.js";
+import { withoutShellLookupLimit } from "./shell-env.js";
+
+withoutShellLookupLimit();
 
 const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 
@@ -2378,8 +2381,18 @@ describe("cli smoke — opencode harness", () => {
     }
   });
 
-  it("writes the --opencode-provider hint to STDERR (not stdout) when catalog is empty", () => {
-    const result = runOpencodeCli([], { PATH: emptyBinDir });
+  // A lookup that succeeds and offers no Claude model.
+  const noClaudeModels = () => {
+    writeFileSync(
+      join(emptyBinDir, "opencode"),
+      "#!/bin/sh\necho openai/gpt-5\n",
+      { mode: 0o755 },
+    );
+    return { PATH: emptyBinDir };
+  };
+
+  it("writes the --opencode-provider hint to STDERR (not stdout) when the catalog has no Claude model", () => {
+    const result = runOpencodeCli([], noClaudeModels());
     expect(result.status, result.stderr).toBe(0);
     // The combined warning from resolveOpencodeModels is forwarded to stderr
     // by the CLI; it must not bleed onto stdout.
@@ -2397,8 +2410,8 @@ describe("cli smoke — opencode harness", () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
-  it("--tiers with an empty catalog warns once per unresolved model class on stderr, states the real effect (no file, not a missing model: line) and the real scope (opencode only), and renders no variant files", () => {
-    const result = runOpencodeCli(["--tiers"], { PATH: emptyBinDir });
+  it("--tiers with a catalog without Claude models warns once per unresolved model class on stderr, states the real effect (no file, not a missing model: line) and the real scope (opencode only), and renders no variant files", () => {
+    const result = runOpencodeCli(["--tiers"], noClaudeModels());
     expect(result.status, result.stderr).toBe(0);
     // Full-wording assertion (review round 2, R2-M3): the message must
     // state the real rendering effect (no opencode variant file at all,
@@ -2427,14 +2440,14 @@ describe("cli smoke — opencode harness", () => {
     ]);
   });
 
-  it("--tiers with fully-qualified --models but still no live catalog: same warning + no variant files (FQ role models do not bypass class resolution)", () => {
+  it("--tiers with fully-qualified --models but no Claude model in the catalog: same warning + no variant files (FQ role models do not bypass class resolution)", () => {
     const result = runOpencodeCli(
       [
         "--tiers",
         "--models",
         "explorer=openrouter/some-model,task-slicer=openrouter/some-model,implementer=openrouter/some-model,reviewer=openrouter/some-model",
       ],
-      { PATH: emptyBinDir },
+      noClaudeModels(),
     );
     expect(result.status, result.stderr).toBe(0);
     const classToAlias: Record<string, string> = {
@@ -3361,5 +3374,76 @@ describe("model ids with internal whitespace or control characters", () => {
     );
     const frontmatter = parseYaml(agentFile.split("---\n")[1]);
     expect(frontmatter.model).toBe(DEFAULT_MODELS.reviewer);
+  });
+});
+
+describe("cli smoke — opencode model lookup over two runs", () => {
+  let binDir: string;
+
+  beforeEach(() => {
+    binDir = mkdtempSync(join(tmpdir(), "opencode-stand-in-"));
+  });
+
+  afterEach(() => {
+    rmSync(binDir, { recursive: true, force: true });
+  });
+
+  /** Installs with a stand-in `opencode` as the only program on PATH. */
+  const installWith = (script: string) => {
+    writeFileSync(join(binDir, "opencode"), `#!/bin/sh\n${script}\n`, {
+      mode: 0o755,
+    });
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "src/cli.ts",
+        "init",
+        target,
+        "--yes",
+        "--harness",
+        "opencode",
+      ],
+      {
+        cwd: PACKAGE_DIR,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, PATH: binDir },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return result;
+  };
+  const records = () => {
+    const manifest = JSON.parse(
+      readFileSync(join(target, ".ai", "workflow", "manifest.json"), "utf8"),
+    );
+    return [manifest.opencodeModels, manifest.opencodeClassModels];
+  };
+  const implementer = () =>
+    readFileSync(join(target, ".opencode", "agents", "implementer.md"), "utf8");
+  const working = "echo github-copilot/claude-sonnet-4.5";
+
+  it("records nothing after a failed lookup, prints the cause escaped, and asks again on the next run", () => {
+    const first = installWith("printf 'no\\007 config\\n' >&2; exit 4");
+    expect(first.stderr).toContain("exit code 4, error: no\\u0007 config.");
+    expect(first.stderr).not.toContain("\u0007");
+    expect(records()).toEqual([undefined, undefined]);
+    expect(implementer()).not.toContain("model:");
+
+    const second = installWith(working);
+    expect(second.stderr).not.toContain("lookup");
+    expect(implementer()).toContain("model: github-copilot/claude-sonnet-4.5");
+  });
+
+  it("keeps the record of a successful lookup that found no model, so the next run does not ask", () => {
+    installWith("echo openai/gpt-5");
+    expect(records()).toEqual([{}, undefined]);
+
+    const second = installWith(working);
+    expect(second.stderr).toBe("");
+    expect(records()).toEqual([{}, undefined]);
+    expect(implementer()).not.toContain("model:");
   });
 });

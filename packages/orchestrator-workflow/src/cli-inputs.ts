@@ -15,6 +15,7 @@ import {
   ROLE_TIERS,
   belowRoleFloor,
   assertValidModelId,
+  opencodeModelValue,
   parseModelsSpec,
   parseProfile,
   rolesForProfile,
@@ -25,6 +26,7 @@ import {
   legacyRouting,
   normalizeRoutingState,
   selectedTiers,
+  opencodeClassLeafModel,
   parseOpencodeModelMaps,
   recordedOpencodeInheritance,
 } from "./routing-state.js";
@@ -414,8 +416,26 @@ export async function resolveInitInputs(
             !recordedOpencodeInheritance(previousMaps, role, tier),
         ),
       ));
-  if (needsOpencodeResolution) {
-    const catalog = loadOpencodeCatalog();
+  const lookup = needsOpencodeResolution ? loadOpencodeCatalog() : undefined;
+  if (lookup?.warning !== undefined)
+    warnings.push(`Warning: ${lookup.warning}`);
+  const lookupFailed = lookup?.failure !== undefined;
+  const unresolvedRoles: Role[] = [];
+  if (lookupFailed) {
+    // A failed lookup resolves and records nothing: both maps stay as they
+    // were (an absent one stays absent), so a later run asks again. Only a
+    // fully qualified --models value, which needs no catalog, still applies.
+    for (const role of legacyOverrideRoles) {
+      const model = opencodeModelValue(models[role]);
+      if (model !== undefined) {
+        if (opencodeModels !== undefined)
+          opencodeModels = { ...opencodeModels, [role]: model };
+      } else if (!routingPatch?.opencode?.[role]?.[DEFAULT_TIER[role]]) {
+        unresolvedRoles.push(role);
+      }
+    }
+  } else if (lookup !== undefined) {
+    const catalog = lookup.models;
     // The resolved role models only reach the install when there is no
     // recorded map to keep (or the provider changes); otherwise they apply to
     // the roles overridden through `--models` alone, and only those are
@@ -521,10 +541,79 @@ export async function resolveInitInputs(
     previousRouting,
     routing: routingPatch,
     legacyOverrideRoles,
+    unresolvedOpencodeRoles: unresolvedRoles,
     // Changing provider is an explicit request to resolve all opencode leaves.
-    updateOpencodeModels: opts.opencodeProvider !== undefined,
-    updateOpencodeClassModels: opts.opencodeProvider !== undefined,
+    updateOpencodeModels: opts.opencodeProvider !== undefined && !lookupFailed,
+    updateOpencodeClassModels:
+      opts.opencodeProvider !== undefined && !lookupFailed,
   });
+
+  if (lookup?.failure !== undefined) {
+    // What each installed opencode file ends up with, and why.
+    const inherits: string[] = [];
+    const unrendered: string[] = [];
+    const recorded: string[] = [];
+    const kept: string[] = [];
+    const notApplied: string[] = [];
+    for (const role of rolesForProfile(profile)) {
+      for (const tier of selectedTiers(role, tiers)) {
+        const isDefault = tier === DEFAULT_TIER[role];
+        const model =
+          routing.opencode?.[role]?.[tier]?.model ??
+          (isDefault
+            ? opencodeModels?.[role]
+            : opencodeClassLeafModel(
+                role,
+                tierDef(role, tier).modelClass,
+                opencodeClassModels,
+              ));
+        const name = isDefault ? role : `${role}-${tier}`;
+        if (model !== undefined) {
+          if (isDefault && unresolvedRoles.includes(role)) kept.push(name);
+        } else if (recordedOpencodeInheritance(previousMaps, role, tier)) {
+          recorded.push(name);
+          if (isDefault && unresolvedRoles.includes(role))
+            notApplied.push(name);
+        } else {
+          (isDefault ? inherits : unrendered).push(name);
+        }
+      }
+    }
+    const parts = [
+      `Warning: opencode model lookup (\`opencode models\`) failed: ${lookup.failure}.`,
+    ];
+    if (inherits.length > 0)
+      parts.push(
+        `Left without an opencode model, so the session model is inherited: ${inherits.join(", ")}.`,
+      );
+    if (unrendered.length > 0)
+      parts.push(
+        `No opencode variant file is rendered for ${unrendered.join(", ")} (Claude Code variants are unaffected).`,
+      );
+    if (inherits.length > 0 || unrendered.length > 0)
+      parts.push(
+        "This is not recorded as a choice, so a later run asks again; fully qualified --models or --routing values need no lookup.",
+      );
+    if (recorded.length > 0)
+      parts.push(
+        `Without one by an earlier record, which stays: ${recorded.join(", ")} (--opencode-provider <id> resolves them once the lookup works).`,
+      );
+    if (notApplied.length > 0)
+      parts.push(
+        `The model chosen for ${notApplied.join(", ")} is not applied to that record; pass --models again once the lookup works.`,
+      );
+    if (inherits.length + unrendered.length + recorded.length === 0)
+      parts.push("No opencode role is left without a model.");
+    if (kept.length > 0)
+      parts.push(
+        `The recorded opencode model of ${kept.join(", ")} is kept; to change it, pass --models once the lookup works.`,
+      );
+    if (opts.opencodeProvider !== undefined)
+      parts.push(
+        "--opencode-provider was not applied; pass it again once the lookup works.",
+      );
+    warnings.push(parts.join(" "));
+  }
 
   return {
     harnesses,

@@ -3,7 +3,7 @@ type: module
 title: Operator install and target registry
 description: The operator-level home, manifest schema, locked write API, target registry, and the setup/apply/doctor/adopt commands built on top of it.
 tags: [operator, manifest, registry, lock, doctor, adopt, pin, cli]
-timestamp: 2026-12-31T12:21:37Z
+timestamp: 2026-12-31T13:16:46Z
 sources:
   - packages/orchestrator-workflow/src/operator-manifest.ts
   - packages/orchestrator-workflow/src/routing.ts
@@ -185,7 +185,7 @@ harnesses/profile/tiers/models/routing precedence is layered:
    `resolveInitInputs` already applies to a plain `init` re-run: for
    example `--tiers`/`--no-tiers` always overrides whatever `previous`
    (the synthetic manifest built below) carries
-   (cli-inputs.ts:390#"const tiers = opts.tiers ?? previous?.tiers ?? false;").
+   (cli-inputs.ts:392#"const tiers = opts.tiers ?? previous?.tiers ?? false;").
 2. Absent an explicit `--harness`, harnesses fall back to the target's own
    recorded harnesses, else the operator defaults, else detection, else `claude`
    (cli.ts:793-795#"else the operator defaults, else detected",
@@ -354,7 +354,7 @@ own multi-target exit code is built from: `0` for
 `clean`/`divergent`/`version-lag`, `1` for `drift`, `2` for
 `missing`/`no-manifest`/`unverifiable`
 (doctor.ts:248-259#"return 0;",
-test/adopt.test.ts:986-987#"maps all seven TargetStatus values to adopt").
+test/adopt.test.ts:1000-1001#"maps all seven TargetStatus values to adopt").
 This three-way, per-status split is deliberately finer than `doctor`'s own
 two-way `0`/`1` aggregate exit code over all registered targets (above),
 which never derives a `2` from any individual target's status

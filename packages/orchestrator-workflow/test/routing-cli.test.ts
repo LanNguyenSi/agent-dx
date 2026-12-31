@@ -25,6 +25,9 @@ import {
 import { runDoctor } from "../src/doctor.js";
 import { defaultCodexRouting } from "../src/routing.js";
 import { runUninstall } from "../src/uninstall.js";
+import { withoutShellLookupLimit } from "./shell-env.js";
+
+withoutShellLookupLimit();
 
 const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 let directory: string;
