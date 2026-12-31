@@ -40,12 +40,14 @@
  *    named to the command, not found by pointer or scan.
  *  - A missing or unreadable file reads like a file without markers (the
  *    reader does the same); `run check` reports the missing file on its own.
+ *  - A file over the read limit (`read-bounded.ts`) is not read; each marker
+ *    it should hold is reported as not read.
  *  - Each finding carries its 1-based line when the file has one to name;
  *    the reader names no lines.
  */
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { FileTooLargeError, readTextBounded } from "./read-bounded.js";
 import type { RunCheckIssue, RunCheckNote } from "./run-check.js";
 
 const REVIEW_FILE = "05-review-findings.md";
@@ -64,11 +66,12 @@ const PLACEHOLDER_ROW_CELLS = splitTableRow(PLACEHOLDER_ROW);
 
 const ENUM_VALUE_PATTERN = "[A-Za-z][A-Za-z0-9_]*";
 
-function readOrNull(path: string): string | null {
+/** The file's text, the error for one over the read limit, else null. */
+function readRunFile(path: string): string | FileTooLargeError | null {
   try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return null;
+    return readTextBounded(path);
+  } catch (error) {
+    return error instanceof FileTooLargeError ? error : null;
   }
 }
 
@@ -105,7 +108,7 @@ function matchMarker(
  */
 function checkAcceptanceMarker(
   file: string,
-  content: string | null,
+  content: string | FileTooLargeError | null,
   field: string,
   accepted: ReadonlySet<string>,
   label: string,
@@ -120,6 +123,13 @@ function checkAcceptanceMarker(
       `${field}-unset`,
       null,
       `${label} is unset: ${file} cannot be read`,
+    );
+  }
+  if (typeof content !== "string") {
+    return issue(
+      `${field}-not-read`,
+      null,
+      `${label} was not read: ${content.message}`,
     );
   }
   const word = matchMarker(content, field, ENUM_VALUE_PATTERN);
@@ -193,8 +203,11 @@ function parseFindingsHeaderRow(line: string): FindingsHeader | null {
   };
 }
 
-function checkFindings(content: string | null): RunCheckIssue[] {
-  if (content === null) return [];
+function checkFindings(
+  content: string | FileTooLargeError | null,
+): RunCheckIssue[] {
+  // The acceptance marker of the same file reports that it was not read.
+  if (typeof content !== "string") return [];
   const issues: RunCheckIssue[] = [];
   const lines = content.split(/\r?\n/);
   let placeholderLine: number | null = null;
@@ -297,8 +310,8 @@ function findingsWithoutTable(
 
 /** The findings `run check --close` adds for the run directory. Reads only. */
 export function checkRunClosure(runDir: string): RunCheckIssue[] {
-  const review = readOrNull(join(runDir, REVIEW_FILE));
-  const handoff = readOrNull(join(runDir, HANDOFF_FILE));
+  const review = readRunFile(join(runDir, REVIEW_FILE));
+  const handoff = readRunFile(join(runDir, HANDOFF_FILE));
   return [
     ...checkAcceptanceMarker(
       HANDOFF_FILE,

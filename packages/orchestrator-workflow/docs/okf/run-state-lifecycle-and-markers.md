@@ -178,7 +178,7 @@ tracked run file, not gitignored: the README and the manual-install doc both
 note the pointer is machine-local and add it to `.gitignore`
 (packages/orchestrator-workflow/README.md:127#"it to the repository's";
 packages/orchestrator-workflow/INSTALL-AGENT.md:69-72#"repository's";
-packages/orchestrator-workflow/INSTALL-AGENT.md:232-234#"repository's").
+packages/orchestrator-workflow/INSTALL-AGENT.md:232-235#"repository's").
 
 The template-markers.test.ts property test that checks the shipped keyed
 line against the consumer's shape no longer mirrors a tightened subset of

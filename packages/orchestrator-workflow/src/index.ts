@@ -5,6 +5,7 @@ export type { ManifestRefusalReason } from "./init.js";
 export { runUninstall } from "./uninstall.js";
 export type { UninstallReport } from "./uninstall.js";
 export { SymlinkRefusedError } from "./target-fs.js";
+export { FileTooLargeError, NotRegularFileError } from "./read-bounded.js";
 export {
   detectHarnesses,
   parseHarnessList,

@@ -10,7 +10,6 @@ import {
   copyFileSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -21,6 +20,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
+import { FileTooLargeError, readTextBounded } from "./read-bounded.js";
 import { checkRun } from "./run-check.js";
 import {
   POINTER_REL,
@@ -399,7 +399,7 @@ export function runNew(options: RunNewOptions): RunNewResult {
   }
 
   const goal = fillGoalTemplate(
-    readFileSync(join(templates, GOAL_FILE), "utf8"),
+    readTextBounded(join(templates, GOAL_FILE), { noFollow: true }),
     repos,
     mode,
     outward,
@@ -573,7 +573,7 @@ export function runBind(options: RunBindOptions): RunBindResult {
     throw new RunCommandError(`${goalPath} is missing or not a regular file`);
   }
   const repo = resolveRepo(resolve(options.cwd, options.repo));
-  const text = readFileSync(goalPath, "utf8");
+  const text = readTextBounded(goalPath, { noFollow: true });
   const before = parseGoalMarkers(text);
   const lines = text.split("\n");
   const candidates = markerLines(text);
@@ -682,8 +682,12 @@ export interface RunCloseResult {
 function keyedCandidates(runDir: string, cwd: string): string[] {
   let text: string;
   try {
-    text = readFileSync(join(runDir, GOAL_FILE), "utf8");
-  } catch {
+    text = readTextBounded(join(runDir, GOAL_FILE));
+  } catch (error) {
+    // Its keyed markers may name pointers that would stay behind unmentioned.
+    if (error instanceof FileTooLargeError) {
+      throw new RunCommandError(`${error.message}; no pointer was removed`);
+    }
     return [];
   }
   const keys = Object.keys(parseGoalMarkers(text).runBase.keyed);

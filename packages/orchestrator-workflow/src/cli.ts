@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { Command, Option } from "commander";
@@ -60,7 +60,8 @@ import type {
 } from "./operator-manifest.js";
 import type { UninstallReport } from "./uninstall.js";
 import { runUninstall } from "./uninstall.js";
-import { SymlinkRefusedError } from "./target-fs.js";
+import { readTextBounded } from "./read-bounded.js";
+import { SymlinkRefusedError, TargetFs } from "./target-fs.js";
 import {
   DOCTOR_TEST_LOCK_TIMEOUT_ENV,
   adoptExitCodeForStatus,
@@ -125,7 +126,7 @@ function requireDirectory(dir: string): string | undefined {
 
 function readJsonOption(path: string, option: string): unknown {
   try {
-    return JSON.parse(readFileSync(resolve(path), "utf8"));
+    return JSON.parse(readTextBounded(resolve(path), { allowStream: true }));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Could not read ${option} JSON file ${path}: ${reason}`);
@@ -657,10 +658,9 @@ program
  */
 function repoManifestHasMalformedPin(targetDir: string): boolean {
   const path = join(targetDir, ".ai", "workflow", "manifest.json");
-  if (!existsSync(path)) return false;
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
+    raw = JSON.parse(new TargetFs(targetDir).readText(path));
   } catch {
     return false;
   }
@@ -1757,7 +1757,7 @@ const validateReviewReportCommand = program
 
     let raw: string;
     try {
-      raw = readFileSync(file === "-" ? 0 : file, "utf8");
+      raw = readTextBounded(file === "-" ? 0 : file, { allowStream: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const label = file === "-" ? "stdin" : file;
@@ -1900,7 +1900,7 @@ const validateBriefingCommand = program
 
     let raw: string;
     try {
-      raw = readFileSync(file === "-" ? 0 : file, "utf8");
+      raw = readTextBounded(file === "-" ? 0 : file, { allowStream: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const label = file === "-" ? "stdin" : file;

@@ -9,6 +9,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -849,6 +850,15 @@ describe("an existing manifest that cannot be used stops the install", () => {
     expectRefusal("not-a-file", "it is not a regular file");
   });
 
+  it("a manifest over the read limit", () => {
+    runInit(defaultOptions());
+    truncateSync(manifestPath(), 8 * 1024 * 1024 + 1);
+    expectRefusal(
+      "too-large",
+      "it is over the read limit of 8388608 bytes (8 MiB)",
+    );
+  });
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
     ["the manifest file", manifestPath],
     ["the manifest's directory", () => join(target, ".ai", "workflow")],
@@ -872,19 +882,23 @@ describe("an existing manifest that cannot be used stops the install", () => {
   });
 
   // Through the CLI and with a timeout: opening a named pipe would block.
-  it.skipIf(process.platform === "win32")(
-    "a named pipe at the manifest's path ends init with exit 1",
-    () => {
+  it.skipIf(process.platform === "win32").each([
+    ["the manifest's path", manifestPath, [".ai"]],
+    ["AGENTS.md", () => join(target, "AGENTS.md"), [".ai", "AGENTS.md"]],
+  ])(
+    "a named pipe at %s ends init with exit 1",
+    (_label, pipe, left) => {
       mkdirSync(join(target, ".ai", "workflow"), { recursive: true });
-      execFileSync("mkfifo", [manifestPath()]);
+      execFileSync("mkfifo", [pipe()]);
       const result = spawnSync(
         process.execPath,
         ["--import", "tsx", "src/cli.ts", "init", target, "--yes"],
         { cwd: PACKAGE_DIR, encoding: "utf8", timeout: 30_000 },
       );
       expect(result.status, result.stderr).toBe(1);
-      expect(result.stderr).toContain("it is not a regular file");
-      expect(readdirSync(target)).toEqual([".ai"]);
+      expect(result.stderr).toContain("is not a regular file");
+      expect(readdirSync(target).sort()).toEqual(left);
+      expect(readdirSync(join(target, ".ai"))).toEqual(["workflow"]);
     },
     40_000,
   );
@@ -900,7 +914,7 @@ describe("the manifest is replaced atomically", () => {
 
   it("puts a new file in place, keeps the mode and leaves no temporary file", () => {
     runInit(defaultOptions());
-    chmodSync(manifestPath(), 0o600);
+    chmodSync(manifestPath(), 0o640);
     const inode = statSync(manifestPath()).ino;
 
     runInit(changed());
@@ -909,7 +923,7 @@ describe("the manifest is replaced atomically", () => {
     expect(manifest.models).toMatchObject({ implementer: "haiku" });
     expect(statSync(manifestPath()).ino).not.toBe(inode);
     if (process.platform !== "win32") {
-      expect(statSync(manifestPath()).mode & 0o777).toBe(0o600);
+      expect(statSync(manifestPath()).mode & 0o777).toBe(0o640);
     }
     expect(readdirSync(workflowDir()).sort()).toEqual([
       "manifest.json",
@@ -917,29 +931,41 @@ describe("the manifest is replaced atomically", () => {
     ]);
   });
 
-  it("leaves the old file and no temporary file when the write fails", async () => {
-    runInit(defaultOptions());
-    const before = readFileSync(manifestPath(), "utf8");
-    vi.resetModules();
-    vi.doMock("node:fs", async (importOriginal) => ({
-      ...(await importOriginal<typeof import("node:fs")>()),
-      renameSync: () => {
-        throw new Error("ENOSPC: no space left on device");
-      },
-    }));
-    try {
-      const failing = await import("../src/init.js");
-      expect(() => failing.runInit(changed())).toThrow(/ENOSPC/);
-    } finally {
-      vi.doUnmock("node:fs");
+  it.each([
+    ["the old file", true],
+    ["no manifest on a fresh target", false],
+  ])(
+    "leaves %s and no temporary file when the write fails",
+    async (_label, installed) => {
+      if (installed) runInit(defaultOptions());
+      const before = installed
+        ? readFileSync(manifestPath(), "utf8")
+        : undefined;
       vi.resetModules();
-    }
-    expect(readFileSync(manifestPath(), "utf8")).toBe(before);
-    expect(readdirSync(workflowDir()).sort()).toEqual([
-      "manifest.json",
-      "templates",
-    ]);
-  });
+      vi.doMock("node:fs", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("node:fs")>()),
+        renameSync: () => {
+          throw new Error("ENOSPC: no space left on device");
+        },
+      }));
+      try {
+        const failing = await import("../src/init.js");
+        expect(() => failing.runInit(changed())).toThrow(/ENOSPC/);
+      } finally {
+        vi.doUnmock("node:fs");
+        vi.resetModules();
+      }
+      expect(
+        existsSync(manifestPath())
+          ? readFileSync(manifestPath(), "utf8")
+          : undefined,
+      ).toBe(before);
+      expect(readdirSync(workflowDir()).sort()).toEqual([
+        ...(installed ? ["manifest.json"] : []),
+        "templates",
+      ]);
+    },
+  );
 });
 
 describe("profile downgrade (full -> minimal) leaves a note about untracked role files", () => {

@@ -47,6 +47,7 @@ import {
   opencodeClassLeafModel,
 } from "./routing-state.js";
 import type { OpencodeModelMaps } from "./routing-state.js";
+import { FileTooLargeError, OVER_READ_LIMIT } from "./read-bounded.js";
 import { SymlinkRefusedError, TargetFs } from "./target-fs.js";
 import type { Report } from "./writers.js";
 import {
@@ -424,6 +425,7 @@ function parseKnowledgeBundles(
 export type ManifestRefusalReason =
   | "cannot-read"
   | "not-a-file"
+  | "too-large"
   | "not-json"
   | "not-an-object"
   | "no-kit"
@@ -432,6 +434,7 @@ export type ManifestRefusalReason =
 const MANIFEST_REFUSAL_DETAILS: Record<ManifestRefusalReason, string> = {
   "cannot-read": "it cannot be read",
   "not-a-file": "it is not a regular file",
+  "too-large": `it is ${OVER_READ_LIMIT}`,
   "not-json": "it is not valid JSON",
   "not-an-object": "it does not hold a JSON object",
   "no-kit": "it has no `kit` name",
@@ -507,6 +510,9 @@ function readManifestObject(
   try {
     text = fs.readText(path);
   } catch (error) {
+    if (error instanceof FileTooLargeError) {
+      throw new ManifestUnreadableError(path, "too-large");
+    }
     return cannotRead(error);
   }
   let raw: unknown;

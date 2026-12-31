@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -1152,6 +1153,31 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       expect(report.findings).toEqual([]);
     });
 
+    // The valid text stays at the start of the file: a read that stopped at
+    // the limit and went on would find nothing wrong.
+    it.each([
+      ["05-review-findings.md", "acceptance-recommendation-not-read"],
+      ["06-handoff.md", "final-status-not-read"],
+    ])(
+      "%s over the read limit is a finding, also without --close",
+      (name, code) => {
+        const dir = closing();
+        truncateSync(join(dir, name), 8 * 1024 * 1024 + 1);
+        const plain = check(dir);
+        expect(plain.status).toBe(1);
+        expect(plain.report.findings).toEqual([
+          expect.objectContaining({
+            file: name,
+            code: "file-too-large",
+            message: `${name} is over the read limit of 8388608 bytes (8 MiB)`,
+          }),
+        ]);
+        const close = check(dir, ["--close"]);
+        expect(close.status).toBe(1);
+        expect(codes(close.report.findings)).toEqual(["file-too-large", code]);
+      },
+    );
+
     it("reports every open item of the untouched templates, and nothing without --close", () => {
       const dir = makeRun();
       expect(check(dir).status).toBe(0);
@@ -1418,13 +1444,22 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
         args: (d: string) => ["--spec-repo", root, d],
       },
       {
+        name: "00-goal.md over the read limit",
+        args: (d: string) => {
+          truncateSync(join(d, "00-goal.md"), 8 * 1024 * 1024 + 1);
+          return [d];
+        },
+        stderr: "00-goal.md is over the read limit of 8388608 bytes (8 MiB)",
+      },
+      {
         name: "run directory that is a file",
         args: (d: string) => [join(d, "00-goal.md")],
       },
-    ])("$name", ({ args }) => {
+    ])("$name", ({ args, stderr = "" }) => {
       const result = cli(["run", "check", ...args(dir())]);
       expect(result.status).toBe(2);
       expect(result.stdout).toBe("");
+      expect(result.stderr).toContain(stderr);
     });
 
     it("an unknown run subcommand", () => {

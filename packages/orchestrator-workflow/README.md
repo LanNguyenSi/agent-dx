@@ -269,7 +269,7 @@ belong to you (the installer only touches its own fenced section or import
 line); templates, skills, and subagent definitions are kit-owned and
 conflict-checked by file hash; `.ai/workflow/manifest.json` is the kit's
 state file. A manifest that exists but cannot be used (it cannot be read, is
-no regular file, is no JSON object, or carries another `kit` value) stops
+no regular file, is no JSON object, or carries another `kit` value or none) stops
 `init` and `apply` with exit 1 before anything is written, `--force`
 included; restore it from git, or move it aside and run again, which loses
 the recorded pin, routing and file list. `apply` installs through the same path and is subject to the
@@ -289,7 +289,11 @@ whole run with a message naming the link and a non-zero exit code, and
 nothing is written. To proceed, replace the link with a regular file or
 directory. That includes a `CLAUDE.md` that links to `AGENTS.md`. The target
 directory itself may be a symlink, and links the installer has no business
-with are left alone.
+with are left alone. `doctor` follows no link to a file it reads in a target
+either. Apart from the operator manifest in your home and the package's own
+files, no command reads more than 8 MiB from one file or from stdin: a larger
+input is an error that names the file and the limit (see
+[Install reference](docs/install-reference.md#read-limit)).
 
 ## Uninstall
 
@@ -376,8 +380,8 @@ in the current directory, which must hold the absolute real path of a run
 directory with a `00-goal.md`. A `run-base` still at `TODO` is a warning,
 `none` is accepted unless a keyed `run-base[<repo>]` line or a further unkeyed
 `solution-acceptance: run-base = <value>` text stands beside it, and
-every other deviation is a finding. Exit codes: 0 no finding, 1 finding, 2 usage
-error or unreadable input. With `--spec-repo <dir>` (a directory inside the
+every other deviation is a finding, a run file over 8 MiB included. Exit codes: 0 no finding, 1 finding, 2 usage
+error or unreadable input, a `00-goal.md` over 8 MiB included. With `--spec-repo <dir>` (a directory inside the
 git work tree that holds the spec) an advisory `spec` marker is also checked
 against git, read only: a pinned commit that is unknown, not an ancestor of
 HEAD, a spec directory that the pinned commit does not hold, or a spec

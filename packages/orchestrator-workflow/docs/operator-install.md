@@ -115,7 +115,9 @@ the repository and the operator registry stay as they were, also with
 
 **`doctor [--json] [--prune]`** reports every operator-registered target's
 status: `clean`, `divergent` (from the operator defaults, including routing), `version-lag`,
-`drift` (installed files edited, deleted, or unreadable since install),
+`drift` (installed files edited, deleted, or unreadable since install, or
+replaced by a symbolic link: a recorded file that is a link or lies behind one
+is not read, whatever it points to),
 `missing`, `no-manifest`, or `unverifiable`. It exits `2` when the operator
 manifest is missing or unreadable, or, with `--prune`, when the operator
 manifest lock cannot be acquired or the rewrite fails; `1` when any target
@@ -205,7 +207,11 @@ cannot read (a syntax error, a key set twice, or a form newer than TOML
 which Codex may load) and an integer outside the range doctor can read
 exactly (Codex accepts up to 9223372036854775807) are each reported as
 a layer whose budget is unknown, with the file's size and the default
-budget for context and no size comparison. Two known mismatches are not
+budget for context and no size comparison. doctor follows no symbolic link in
+the target and reads at most 8 MiB per file: a root instruction file that is a
+link or over that limit gives a warning that the budget was not checked for it,
+and a project config file that is a link, lies behind one, or is over the limit
+is reported as a layer whose budget is unknown (the user config may be a link). Two known mismatches are not
 detected: an integer-valued float (`65536.0`, `1e2`) is read as that
 integer although Codex rejects it, and a file the TOML 0.5 parser accepts
 but Codex rejects whole (stricter TOML 1.x rules, a wrong-typed other

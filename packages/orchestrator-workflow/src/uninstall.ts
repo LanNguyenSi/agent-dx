@@ -13,6 +13,7 @@ import {
   SECTION_BEGIN,
   SECTION_END,
 } from "./writers.js";
+import { FileTooLargeError } from "./read-bounded.js";
 import { SymlinkRefusedError, TargetFs } from "./target-fs.js";
 
 export interface UninstallReport {
@@ -28,6 +29,16 @@ export interface UninstallReport {
 
 function sha256(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
+/** Whether the file is still the one the kit wrote. One over the read limit is not. */
+function matchesHash(fs: TargetFs, path: string, recorded: string): boolean {
+  try {
+    return sha256(fs.readText(path)) === recorded;
+  } catch (error) {
+    if (error instanceof FileTooLargeError) return false;
+    throw error;
+  }
 }
 
 function removeAgentsSection(
@@ -163,8 +174,12 @@ export function runUninstall(options: {
       fs.assertSafe(join(targetDir, relativePath));
     }
   }
-  fs.assertSafe(join(targetDir, "AGENTS.md"));
-  fs.assertSafe(join(targetDir, "CLAUDE.md"));
+  // Read, not only checked: both are edited after the kit files are gone, so
+  // one that cannot be read has to stop the run here.
+  for (const name of ["AGENTS.md", "CLAUDE.md"]) {
+    const path = join(targetDir, name);
+    if (fs.exists(path)) fs.readText(path);
+  }
 
   for (const [relativePath, recordedHash] of Object.entries(manifest.files)) {
     // Defense in depth: readInstalledManifest already drops escaping keys,
@@ -188,8 +203,7 @@ export function runUninstall(options: {
       report.notes.push(`${path}: not a regular file; ignored.`);
       continue;
     }
-    const content = fs.readText(path);
-    if (force || sha256(content) === recordedHash) {
+    if (force || matchesHash(fs, path, recordedHash)) {
       fs.removeFile(path);
       report.removed.push(path);
     } else {

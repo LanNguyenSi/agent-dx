@@ -120,7 +120,7 @@ exceptions are the kit-owned surfaces: `.ai/workflow/manifest.json` (the
 kit's state file, rewritten whenever the applied state changes) and the
 fenced AGENTS.md section itself, which is restored on re-run. A manifest
 that exists but cannot be used (it cannot be read, is no regular file, is no
-JSON object, or carries another `kit` value) is never overwritten: `init` and
+JSON object, or carries another `kit` value or none) is never overwritten: `init` and
 `apply` end with exit 1 before changing anything, `--force` included; restore
 it from git, or move it aside and run again, which loses the recorded pin,
 routing and file list. An install by the installer is reversible:
@@ -231,8 +231,8 @@ steps in the repository you were asked to install into.
      `assets/templates/`, unchanged.
    - `.ai/runs/.gitkeep`, empty. The orchestrator later writes a
      per-worktree `.ai/run` pointer at run time (a machine-local absolute
-     path, not written by the installer); add it to the repository's
-     `.gitignore`.
+     path, not written by the installer); add the line `/.ai/run` to the
+     repository's `.gitignore`.
    - Append the content of `assets/agents-md-section.md` to `AGENTS.md`
      (create the file when missing; the installer starts a fresh file with a
      `# Agent instructions` heading). Never change anything outside the
@@ -343,6 +343,7 @@ steps in the repository you were asked to install into.
      - in `AGENTS.md`, the block from `<!-- orchestrator-workflow:begin -->`
        to `<!-- orchestrator-workflow:end -->`
      - in `CLAUDE.md`, the `@AGENTS.md` line, if the hand install added it
+     - in `.gitignore`, the `/.ai/run` line, if the hand install added it
      - the `orchestrator-workflow/` directory under `.claude/skills/`,
        `.agents/skills/` and `.opencode/skills/`
      - `.claude/agents/<role>.md` and `.opencode/agents/<role>.md` for the

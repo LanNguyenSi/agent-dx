@@ -2077,6 +2077,16 @@ describe("--codex-fallback on the command line", () => {
         return ["init", target, ...codexInit, "--codex-catalog", path];
       },
     },
+    {
+      case: "a catalog file over the read limit",
+      status: 2,
+      message: "big.json is over the read limit of 8388608 bytes (8 MiB)",
+      argv: () => {
+        const path = join(directory, "big.json");
+        writeFileSync(path, `{}${" ".repeat(8 * 1024 * 1024)}`);
+        return ["init", target, ...codexInit, "--codex-catalog", path];
+      },
+    },
   ])(
     "$case keeps exit $status",
     ({ status, message, argv }) => {

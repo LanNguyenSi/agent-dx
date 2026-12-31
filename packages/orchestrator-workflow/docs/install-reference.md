@@ -135,6 +135,21 @@ version is skipped before its entry is touched). The rules:
   a linked directory out of its empty-directory pruning, with a note. The
   operator manifest lives outside the repository and is not affected.
 
+## Read limit
+
+Every command reads at most 8 MiB (8388608 bytes) from one file or from stdin.
+A larger input is an error that names the file and the limit; it is never cut
+short and used. `init` and `apply` then exit `1` before writing anything, also
+with `--force`. `uninstall` exits `1` before removing anything when the file is
+`AGENTS.md` or `CLAUDE.md`; a kit file over the limit counts as locally edited,
+so it is kept unless `--force` is given. An oversized option file exits `2`.
+There is no setting to raise the limit. A path in the repository that is a
+named pipe, a device or another non-regular file is refused without waiting on
+it. A file the operator names on the command line (an option file, `--rules`, the input of
+`validate-review-report` or `validate-briefing`) may be a pipe such as
+`<(command)`, or a symbolic link. Not limited are the operator manifest in the
+operator's home and the package's own files.
+
 ## Exit codes
 
 `init`, `setup`, and `apply` exit `2` when an option file (`--routing`,
@@ -158,9 +173,10 @@ files, or `uninstall` without `--yes` in a non-interactive session. Every other 
 commands have their own exit codes, listed in [Operator-level install](operator-install.md), the
 [`validate-review-report` CLI reference](validate-review-report.md), the
 [`validate-briefing` CLI reference](validate-briefing.md), and, for `run check`
-(0 no finding, warnings allowed; 1 at least one finding; 2 usage error or
-unreadable input) and `run new`, `run bind` and `run close` (0 done; 1
+(0 no finding, warnings allowed; 1 at least one finding, a run file over the
+[read limit](#read-limit) included; 2 usage error or unreadable input, a
+`00-goal.md` over that limit included) and `run new`, `run bind` and `run close` (0 done; 1
 refused, for example missing templates, a path outside a git work tree, an
 unborn HEAD, a pointer git does not ignore, a symbolic link at `.ai` or
-`.ai/run`, or a pointer to another live run without `--force`; 2 usage error,
+`.ai/run`, a `00-goal.md` over the read limit, or a pointer to another live run without `--force`; 2 usage error,
 including an unknown `--outward` class), the [README "Run check" section](../README.md#run-check).

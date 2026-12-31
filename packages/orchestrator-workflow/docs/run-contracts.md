@@ -87,4 +87,8 @@ reader, each the stricter or the simpler reading:
   any other; that it accepts no repository change is for the completeness
   reader to enforce, which holds only while no other run-base value stands
   beside `none` (`run check` reports one as a finding).
+- A review or handoff file over the 8 MiB read limit is not read: its marker is
+  reported as not read (`acceptance-recommendation-not-read`,
+  `final-status-not-read`), next to the `file-too-large` finding `run check`
+  gives with or without `--close`.
 - Findings carry a line number where the file has one to name.

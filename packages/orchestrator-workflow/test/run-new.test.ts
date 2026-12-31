@@ -14,6 +14,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -1312,6 +1313,51 @@ describe("CLI: orchestrator-workflow run close", { timeout: 120_000 }, () => {
     expect(result.status).toBe(0);
     expect(readPointer(alpha)).toBeNull();
     expect(readPointer(beta)).toBeNull();
+  });
+
+  it("a template or a previous pointer over the read limit ends new and bind with exit 1 and no change", () => {
+    const ws = workspace();
+    const alpha = repo(ws, "alpha");
+    const runDir = liveRun(ws, "demo");
+    mkdirSync(join(alpha, ".ai"));
+    writeFileSync(pointerOf(alpha), "/gone\n");
+    truncateSync(pointerOf(alpha), 8 * 1024 * 1024 + 1);
+    const bind = cli(["run", "bind", alpha, "--run", runDir, "--force"], ws);
+    expect(bind.status).toBe(1);
+    expect(bind.stderr).toContain(
+      `${pointerOf(alpha)} is over the read limit of 8388608 bytes (8 MiB)`,
+    );
+    expect(statSync(pointerOf(alpha)).size).toBe(8 * 1024 * 1024 + 1);
+
+    const template = join(ws, ".ai", "workflow", "templates", "00-goal.md");
+    truncateSync(template, 8 * 1024 * 1024 + 1);
+    const before = runsIn(ws);
+    const created = cli(["run", "new", "next", "--no-repo"], ws);
+    expect(created.status).toBe(1);
+    expect(created.stderr).toContain(`${template} is over the read limit`);
+    expect(runsIn(ws)).toEqual(before);
+  });
+
+  it("a 00-goal.md over the read limit ends bind and close with exit 1 and no change", () => {
+    const ws = workspace();
+    const alpha = repo(ws, "alpha");
+    const beta = repo(ws, "beta");
+    const runDir = createdRun(
+      cli(["run", "new", "demo", "--repo", alpha], ws).stdout,
+    );
+    const goal = join(runDir, "00-goal.md");
+    truncateSync(goal, 8 * 1024 * 1024 + 1);
+    const words = `${goal} is over the read limit of 8388608 bytes (8 MiB)`;
+
+    const bind = cli(["run", "bind", beta, "--run", runDir], ws);
+    expect(bind.status).toBe(1);
+    expect(bind.stderr).toContain(words);
+    expect(readPointer(beta)).toBeNull();
+
+    const close = cli(["run", "close", runDir, "--repo", alpha], ws);
+    expect(close.status).toBe(1);
+    expect(close.stderr).toContain(`${words}; no pointer was removed`);
+    expect(readPointer(alpha)).toBe(`${runDir}\n`);
   });
 
   it("exits 0 and says so when no pointer names the run", () => {
