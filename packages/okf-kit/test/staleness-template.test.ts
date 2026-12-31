@@ -517,7 +517,7 @@ describe("templates/okf-staleness.yml install step, executed", () => {
       );
       expect(res.status).toBe(0);
       expect(readFileSync(npmArgs, "utf8").trim()).toBe(
-        `install -g okf-kit@${pkg.version} --no-audit --no-fund`,
+        `install -g okf-kit@${pkg.version} --no-audit --no-fund --ignore-scripts`,
       );
       expect(readFileSync(githubEnv, "utf8")).toBe(
         `OKF_KIT_PIN=${pkg.version}\n`,

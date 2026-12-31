@@ -59,7 +59,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          # 22 = active LTS.
+          # 22 = the oldest Node line okf-kit supports (engines.node >=22).
           node-version: 22
 
       - name: Install okf-kit (exact pin)
@@ -75,7 +75,7 @@ jobs:
         # assertion step, so the job can never install one version and
         # assert another.
         run: |
-          install_cmd=(npm install -g okf-kit@0.32.1 --no-audit --no-fund)
+          install_cmd=(npm install -g okf-kit@0.32.1 --no-audit --no-fund --ignore-scripts)
           pin="${install_cmd[3]#*okf-kit@}"
           "${install_cmd[@]}"
           echo "OKF_KIT_PIN=${pin}" >> "${GITHUB_ENV}"

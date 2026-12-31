@@ -23,9 +23,10 @@ import type { SpecVersion } from "./types.js";
  * producer). The `human:<id>` placeholder matches the `human:<id>` shape
  * `generated-shape` accepts, but its id is still the literal `<id>`, so
  * `generated-shape` reports one placeholder warning per scaffold doc asking the
- * author to replace it (a warning, so `check` still exits 0 without
- * `--strict`); it reads as an obvious "replace me" marker, consistent with
- * every other placeholder here.
+ * author to replace it (a warning, which alone does not fail `check` without
+ * `--strict`; the placeholder source paths are errors once `check` has a repo
+ * root); it reads as an obvious "replace me" marker, consistent with every
+ * other placeholder here.
  */
 function stampBlock(spec: SpecVersion, timestamp: string): string {
   return isV02OrLater(spec)

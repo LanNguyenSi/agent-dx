@@ -8218,7 +8218,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
         );
         expect(status).toBe(0);
         expect(calls).toContain(
-          `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund`,
+          `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund --ignore-scripts`,
         );
         expect(calls.some((c) => c.startsWith("ci "))).toBe(false);
         expect(githubEnv).toEqual([`OKF_KIT_PIN=${WORKFLOW_PIN}`]);
@@ -8242,12 +8242,12 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
         expect(calls).toContain("ci --no-audit --no-fund");
         expect(calls).toContain("run build");
         expect(calls).toContain(
-          "install -g ./packages/okf-kit --no-audit --no-fund",
+          "install -g ./packages/okf-kit --no-audit --no-fund --ignore-scripts",
         );
+        // No install of the published pin here, whatever its flags.
         expect(
-          calls.some(
-            (c) =>
-              c === `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund`,
+          calls.some((c) =>
+            c.startsWith(`install -g okf-kit@${WORKFLOW_PIN} `),
           ),
         ).toBe(false);
         expect(githubEnv).toEqual([`OKF_KIT_PIN=${WORKFLOW_PIN}`]);
@@ -8426,7 +8426,7 @@ describe("Install okf-kit step: run: body identity and behavior under a stubbed 
         );
         expect(status).toBe(0);
         expect(calls).toContain(
-          `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund`,
+          `install -g okf-kit@${WORKFLOW_PIN} --no-audit --no-fund --ignore-scripts`,
         );
         expect(calls.some((c) => c.startsWith("ci "))).toBe(false);
         expect(githubEnv).toEqual([`OKF_KIT_PIN=${WORKFLOW_PIN}`]);
