@@ -1,8 +1,15 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { stripVTControlCharacters } from "node:util";
 
 import type { ModelAlias, ModelClass, Role } from "./models.js";
-import { CLASS_MODELS, isModelAlias, lowerModelClass } from "./models.js";
+import {
+  CLASS_MODELS,
+  MODEL_ID_FORBIDDEN_CHARS,
+  isModelAlias,
+  lowerModelClass,
+} from "./models.js";
 import { isRegularFile, resolveExecutable } from "./resolve-executable.js";
 
 // ---------------------------------------------------------------------------
@@ -271,14 +278,92 @@ export interface OpencodeCatalogDeps {
   pathEnv?: string | undefined;
   pathExt?: string | undefined;
   isFile?: (path: string) => boolean;
+  /** Environment the time limit variable is read from. */
+  env?: Record<string, string | undefined>;
   /** Directory the child runs in; a neutral one, never the target repository. */
   cwd?: () => string;
   execFile?: typeof execFileSync;
 }
 
+/** What one catalog lookup gave. */
+export interface OpencodeCatalogResult {
+  /** The lines `opencode models` printed; empty when the lookup failed. */
+  models: string[];
+  /** Why the lookup gave no catalog; absent when it succeeded. */
+  failure?: string;
+  /** A problem with the lookup's own settings; the lookup ran all the same. */
+  warning?: string;
+}
+
+const TIMEOUT_ENV = "OW_OPENCODE_TIMEOUT_MS";
+const DEFAULT_TIMEOUT_MS = 10_000;
+/** Bound on standard output and error output of the child together. */
+const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+/** Longest part of the child's first error line that a warning quotes. */
+const MAX_ERROR_LINE = 200;
+
+/** The time limit of the lookup: a positive whole number, else the default. */
+function lookupTimeout(value: string | undefined): {
+  timeoutMs: number;
+  warning?: string;
+} {
+  if (value === undefined) return { timeoutMs: DEFAULT_TIMEOUT_MS };
+  if (/^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) {
+    return { timeoutMs: Number(value) };
+  }
+  return {
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    warning: `${TIMEOUT_ENV} is not a positive whole number of milliseconds; ignored, the default limit of ${DEFAULT_TIMEOUT_MS} ms applies`,
+  };
+}
+
+function firstErrorLine(stderr: unknown): string | undefined {
+  const line = stripVTControlCharacters(String(stderr ?? ""))
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l.length > 0);
+  if (line === undefined || line.length <= MAX_ERROR_LINE) return line;
+  return `${line.slice(0, MAX_ERROR_LINE)}...`;
+}
+
+/** Names the cause of a failed spawn; `cwd` is unset when none was chosen. */
+function describeSpawnError(
+  error: unknown,
+  timeoutMs: number,
+  cwd: string | undefined,
+): string {
+  const { code, status, signal, stderr, message } = error as {
+    code?: string;
+    status?: number | null;
+    signal?: string | null;
+    stderr?: unknown;
+    message?: string;
+  };
+  // The code comes first: a child stopped for time or output size can still
+  // report an exit status or a signal of its own.
+  if (code === "ETIMEDOUT") {
+    return `no answer within the time limit of ${timeoutMs} ms (${TIMEOUT_ENV} changes it)`;
+  }
+  if (code === "ENOBUFS") {
+    return `too much output (more than ${MAX_OUTPUT_BYTES / (1024 * 1024)} MiB)`;
+  }
+  if (code === "ENOENT") {
+    // A missing working directory is reported with the same code.
+    return cwd !== undefined && !existsSync(cwd)
+      ? `it could not be started: its working directory ${cwd} does not exist`
+      : "program not found: no opencode on PATH";
+  }
+  const line = firstErrorLine(stderr);
+  const detail = line === undefined ? "no error output" : `error: ${line}`;
+  if (typeof status === "number") return `exit code ${status}, ${detail}`;
+  if (signal) return `ended by signal ${signal}, ${detail}`;
+  return `it could not be started: ${message}`;
+}
+
 /**
- * Runs `opencode models` and returns the parsed catalog. Returns an empty
- * array on any error (binary absent, non-zero exit, timeout, etc.).
+ * Runs `opencode models` and returns the catalog, or the cause when there is
+ * none (binary absent, non-zero exit, time limit, too much output, no
+ * `provider/model-id` line). It does not throw.
  *
  * The child never runs inside the target repository: it starts in the home
  * directory. On Windows the executable is looked up on `PATH` only (never the
@@ -286,7 +371,15 @@ export interface OpencodeCatalogDeps {
  * the absolute path is spawned; elsewhere the bare name goes to the operating
  * system's lookup.
  */
-export function loadOpencodeCatalog(deps: OpencodeCatalogDeps = {}): string[] {
+export function loadOpencodeCatalog(
+  deps: OpencodeCatalogDeps = {},
+): OpencodeCatalogResult {
+  const { timeoutMs, warning } = lookupTimeout(
+    (deps.env ?? process.env)[TIMEOUT_ENV],
+  );
+  const note = warning === undefined ? {} : { warning };
+  const failed = (failure: string) => ({ models: [], failure, ...note });
+  let cwd: string | undefined;
   try {
     const platform = deps.platform ?? process.platform;
     const command = resolveExecutable("opencode", {
@@ -295,16 +388,29 @@ export function loadOpencodeCatalog(deps: OpencodeCatalogDeps = {}): string[] {
       pathExt: "pathExt" in deps ? deps.pathExt : process.env.PATHEXT,
       isFile: deps.isFile ?? isRegularFile,
     });
-    if (command === undefined) return [];
+    if (command === undefined) {
+      return failed(
+        "program not found: no opencode.exe or opencode.com on PATH",
+      );
+    }
     const run = deps.execFile ?? execFileSync;
+    cwd = (deps.cwd ?? homedir)();
     const stdout = run(command, ["models"], {
       encoding: "utf8",
-      timeout: 10_000,
-      stdio: ["ignore", "pipe", "ignore"],
-      cwd: (deps.cwd ?? homedir)(),
+      timeout: timeoutMs,
+      maxBuffer: MAX_OUTPUT_BYTES,
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd,
     });
-    return parseOpencodeCatalog(stdout);
-  } catch {
-    return [];
+    const models = parseOpencodeCatalog(stdout);
+    const usable = models.some(
+      (line) => line.indexOf("/") > 0 && !MODEL_ID_FORBIDDEN_CHARS.test(line),
+    );
+    if (!usable) {
+      return failed("no usable line in its output (no provider/model-id)");
+    }
+    return { models, ...note };
+  } catch (error) {
+    return failed(describeSpawnError(error, timeoutMs, cwd));
   }
 }

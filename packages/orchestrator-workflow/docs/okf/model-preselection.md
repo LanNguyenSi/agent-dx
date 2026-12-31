@@ -80,14 +80,14 @@ below.
    as `DEFAULT_MODELS` overlaid with the *previous* manifest's models (if
    any), then applies `--models` on top; when running interactively with no
    `--models`, it prompts per role instead, defaulting each prompt to the
-   already-resolved value (`src/cli-inputs.ts:364#"...DEFAULT_MODELS,"`, prompt UI at
-   `src/cli-inputs.ts:122-143#"return models;"`). Since agent-dx task T-003, this whole
+   already-resolved value (`src/cli-inputs.ts:366#"...DEFAULT_MODELS,"`, prompt UI at
+   `src/cli-inputs.ts:124-145#"return models;"`). Since agent-dx task T-003, this whole
    resolution step (harnesses, profile, models, tiers, and the opencode
    catalog resolution) lives in a single reusable function,
    `resolveInitInputs` (`src/cli-inputs.ts`), which `init`'s CLI action
    calls; a later `apply --target` command can call the same function
    without duplicating the logic. Since 0.15.0 the interactive prompt only asks about
-   the roles `rolesForProfile(profile)` selects (`src/cli-inputs.ts:106#"for (const role of roles) {"`
+   the roles `rolesForProfile(profile)` selects (`src/cli-inputs.ts:108#"for (const role of roles) {"`
    iterates a `roles` parameter instead of the full `ROLES` list), so a
    `minimal` install is not asked for `explorer`/`task-slicer` models (and,
    since 0.21.0, not for `advisor` either: the same `rolesForProfile`
@@ -95,7 +95,7 @@ below.
    required). Since
    0.19.0 the CLI also resolves `tiers` right after models, on the same
    override-vs-persist rule, now via a `--tiers`/`--no-tiers` negatable pair
-   with no interactive prompt at all (`src/cli-inputs.ts:390#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`; see "Effort
+   with no interactive prompt at all (`src/cli-inputs.ts:392#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`; see "Effort
    tiers" below).
 3. **Manifest.** `runInit` writes the resolved map to
    `.ai/workflow/manifest.json` under `models` (`src/init.ts:1382-1444#"{ force: true, atomic: true },"`,
@@ -145,12 +145,12 @@ below.
   richer: when the `opencode` harness is selected, `resolveInitInputs`
   (`cli-inputs.ts`) shells out to
   `opencode models`, parses the catalog (`loadOpencodeCatalog`,
-  `src/opencode.ts:289-306#"return parseOpencodeCatalog(stdout);"`), auto-detects the provider offering Claude
-  models (`detectProvider`, `src/opencode.ts:42-66#"return { provider: undefined, ambiguous: false };"`; exactly one candidate
+  `src/opencode.ts:374-405#"const models = parseOpencodeCatalog(stdout);"`), auto-detects the provider offering Claude
+  models (`detectProvider`, `src/opencode.ts:49-73#"return { provider: undefined, ambiguous: false };"`; exactly one candidate
   provider resolves automatically, more than one triggers an "ambiguous,
   pass `--opencode-provider`" warning, none triggers a "no provider found"
   warning), and resolves each alias to the highest-versioned canonical match
-  (`resolveAlias`, `src/opencode.ts:118-151#"return best;"`, non-canonical variants like
+  (`resolveAlias`, `src/opencode.ts:125-158#"return best;"`, non-canonical variants like
   `-fast`/`-thinking`/`-mini`/`-latest` deprioritized). `composeOpencodeAgent`
   emits `model:` only when a resolved value exists; otherwise the line is
   omitted entirely so the subagent inherits the session/default model
@@ -167,8 +167,8 @@ below.
   the loop is `for (const role of ROLES)` so it already covers `advisor` for
   free, no test edit needed for the 0.21.0 role addition; an omitted `model:`
   also means `opencodeEffortLine` short-circuits to no effort line, so this
-  case is unaffected by the 0.22.0 pin), and the disambiguation hint goes to
-  stderr, never stdout (`test/init.test.ts:2381-2387#"expect(result.stdout).not.toContain("`).
+  case is unaffected by the 0.22.0 pin), and for a catalog that offers no Claude model the disambiguation hint goes to
+  stderr, never stdout (`test/init.test.ts:2391-2397#"expect(result.stdout).not.toContain("`). A failed lookup (no catalog at all) is told apart from that: one warning names the cause and the roles left without a model, and the opencode maps stay as they were recorded, so a later run looks up again (`cli-inputs.ts:424#"if (lookupFailed) {"`).
 - **Codex.** Codex receives native `.codex/agents/<role>.toml` definitions
   selected by `--profile`, plus non-default `<role>-<tier>.toml` variants when
   `--tiers` is enabled. Each file carries `model`,
@@ -236,7 +236,7 @@ Since 0.19.0, `init` also accepts `--tiers`: for each role, it renders one
 additional subagent file per effort tier the role has that is not that
 role's own default tier, alongside the base `<role>.md` file described
 above. Off by default; there is no interactive prompt for it at all
-(`src/cli-inputs.ts:390#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`; the code comment there states explicitly why: tiers
+(`src/cli-inputs.ts:392#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`; the code comment there states explicitly why: tiers
 is opt-in/off via the flags only). A fix-round-1 correction on the initial
 0.19.0 release (review finding M2) added commander's negatable-option
 counterpart, `--no-tiers`, so a re-run can explicitly turn a previously
@@ -325,13 +325,13 @@ class resolution at all) silently rendered a no-op opencode variant file
 carrying neither `model:` nor an effort line, distinguishable from the base
 file only by diffing the two, and with no warning anywhere. Two changes
 close this. First, `resolveInitInputs`'s tier-class resolution loop
-(`cli-inputs.ts:508#"// and need no live catalog lookup, so they are unaffected)."`) now returns one warning
+(`cli-inputs.ts:528#"// and need no live catalog lookup, so they are unaffected)."`) now returns one warning
 line per unresolved class (`small`/`medium`/
-`large`/`xlarge`) in its `warnings` array (agent-dx task T-003 moved this loop out
+`large`/`xlarge`; after a successful lookup only, a failed one gives a single combined warning) in its `warnings` array (agent-dx task T-003 moved this loop out
 of `init`'s CLI action into `resolveInitInputs` so a later `apply --target`
 command can reuse it; `init` still writes each returned warning to stderr),
 mirroring `resolveOpencodeModels`'s own per-role warning style (a default-tier alias with no model is omitted with a `Warning:` and never replaced; a tier-variant class with no model of its own falls back to the next lower class that resolved, with a `Note:` line naming role, tier and class used, a `Warning:` when it drops more than one class, and no variant for a reviewer or advisor below the `medium` class)
-(`opencode.ts:192-261#"return { resolved, warnings };"`) rather than staying silent. Second, `runInit`'s
+(`opencode.ts:199-268#"return { resolved, warnings };"`) rather than staying silent. Second, `runInit`'s
 opencode tier loop (`init.ts:1344-1372#"effortLine,"`) now checks whether the variant's
 class model resolved at all (`variantModelValue !== undefined`,
 `init.ts:1347-1359#"// rules in opencodeEffortLine above."`) and skips the write, and the manifest ledger entry,
@@ -349,11 +349,11 @@ effect. The wording also never named which harness it applied to, reading
 as if it could affect Claude Code variants too, when Claude Code's
 `model:` line resolves from a plain alias (`haiku`/`sonnet`/`opus`/`fable`) and
 needs no live catalog lookup at all. The corrected wording
-(`cli-inputs.ts:508#"// and need no live catalog lookup, so they are unaffected)."`) is `Warning: Tier model class "<class>" (alias
+(`cli-inputs.ts:528#"// and need no live catalog lookup, so they are unaffected)."`) is `Warning: Tier model class "<class>" (alias
 "<alias>") could not be resolved to an opencode model id (<reason>); no
 opencode effort-tier variant files will be rendered for this class (Claude
 Code variants are unaffected).`, stating both the real rendering effect and
-the real harness scope; `test/init.test.ts:2400-2421#"expect(agents.sort()).toEqual(["` asserts the full
+the real harness scope; `test/init.test.ts:2410-2431#"expect(agents.sort()).toEqual(["` asserts the full
 wording verbatim (a review-round-2 strengthening of the fix-round-1 tests,
 which had only asserted the model class name appeared somewhere in
 stderr). `docs/model-routing-reference.md`'s opencode-effort prose (moved
@@ -392,8 +392,8 @@ carries `model: fable` (`opus` before the per-role default routing), each with `
 line since 0.22.0). opencode's variant `model:` values come from a new,
 separate resolution pass keyed by `ModelClass` instead of `Role`
 (`InitOptions.opencodeClassModels`, `init.ts:90-99#"opencodeClassModels?: Partial<Record<ModelClass, string | undefined>>;"`; resolved in `resolveInitInputs` at
-`cli-inputs.ts:508#"// and need no live catalog lookup, so they are unaffected)."`, mirroring the existing per-role opencode resolution just above
-it at `cli-inputs.ts:509-510#"Warning: Tier model class"`). The Claude-family-`variant:` and Ollama-no-effort-field
+`cli-inputs.ts:528#"// and need no live catalog lookup, so they are unaffected)."`, mirroring the existing per-role opencode resolution just above
+it at `cli-inputs.ts:529-530#"Warning: Tier model class"`). The Claude-family-`variant:` and Ollama-no-effort-field
 provider-branch outcomes are pinned at `test/init.test.ts:1953-1997#"expect(implementerLow).not.toMatch(" and test/init.test.ts:2008-2026#"model: ollama/llama3"`; a
 resolved class id with no provider prefix at all (no `/`) reaches the same
 no-effort-field outcome as Ollama but via `opencodeEffortLine`'s
@@ -451,7 +451,7 @@ that axis) plus the legacy-frontmatter and two-target byte-identity tests
 cited above. `docs/model-routing-reference.md`'s "Effort tiers" section
 (moved from README.md) gained a new "Every
 default file carries its own pinned effort, independent of `--tiers`"
-paragraph stating the same rule (`packages/orchestrator-workflow/docs/model-routing-reference.md:404#"effort deterministic and independent of the caller's session."`), and the CHANGELOG
+paragraph stating the same rule (`packages/orchestrator-workflow/docs/model-routing-reference.md:448#"effort deterministic and independent of the caller's session."`), and the CHANGELOG
 0.22.0 entry leads with this behavior change since it is user-visible and
 session-effort-dependent, not just an additive feature. the skill's
 `references/delegation-and-tiers.md` states it once, in a dedicated bullet
@@ -470,7 +470,7 @@ used for a missing `profile` field just above it (`init.ts:588-594#": DEFAULT_PR
 manifest never rendered variant files, so `false` is the only value
 consistent with what is actually on disk. `resolveInitInputs` (`cli-inputs.ts`) resolves the flag with
 the same override-vs-persist rule as `--profile`/`--models`, but with no
-interactive branch: `opts.tiers ?? previous?.tiers ?? false` (`cli-inputs.ts:390#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`).
+interactive branch: `opts.tiers ?? previous?.tiers ?? false` (`cli-inputs.ts:392#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`).
 This is the fix-round-1 form (review finding M2); the original 0.19.0
 release read `opts.tiers ? true : (previous?.tiers ?? false)`, which had no
 way to express an explicit "turn it off" short of hand-editing the
@@ -547,9 +547,9 @@ tier-variant files.
 
 A re-run with no `--models` reuses the previously chosen models rather than
 resetting to shipped defaults: `models = { ...DEFAULT_MODELS,
-...(previous?.models ?? {}) }` in `src/cli-inputs.ts:360#"if (interactive) profile = await promptProfile(profile);"`. The same
-override-vs-persist rule now also covers `--profile` (`src/cli-inputs.ts:356#"if (opts.profile) {"`)
-and, since 0.19.0, `--tiers`/`--no-tiers` (`src/cli-inputs.ts:390#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`, see
+...(previous?.models ?? {}) }` in `src/cli-inputs.ts:362#"if (interactive) profile = await promptProfile(profile);"`. The same
+override-vs-persist rule now also covers `--profile` (`src/cli-inputs.ts:358#"if (opts.profile) {"`)
+and, since 0.19.0, `--tiers`/`--no-tiers` (`src/cli-inputs.ts:392#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`, see
 "Effort tiers" above): a plain re-run keeps the previously installed value
 for each, an explicit flag overrides it. Test:
 `test/init.test.ts:1317-1336#"model: haiku"` runs `init --models implementer=haiku`, then a

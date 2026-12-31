@@ -490,10 +490,11 @@ describe("loadOpencodeCatalog", () => {
         isFile: () => {
           throw new Error("POSIX must not probe the file system");
         },
+        env: {},
         cwd: () => NEUTRAL,
         execFile,
       });
-      expect(out).toEqual(["github-copilot/claude-sonnet-4.6"]);
+      expect(out).toEqual({ models: ["github-copilot/claude-sonnet-4.6"] });
       expect(calls).toEqual([
         {
           command: "opencode",
@@ -501,7 +502,8 @@ describe("loadOpencodeCatalog", () => {
           options: {
             encoding: "utf8",
             timeout: 10_000,
-            stdio: ["ignore", "pipe", "ignore"],
+            maxBuffer: 8 * 1024 * 1024,
+            stdio: ["ignore", "pipe", "pipe"],
             cwd: NEUTRAL,
           },
         },
@@ -516,30 +518,35 @@ describe("loadOpencodeCatalog", () => {
       platform: "win32",
       pathEnv: ".;C:\\tools",
       isFile: (p) => p === hit || p === "opencode.exe",
+      env: {},
       cwd: () => NEUTRAL,
       execFile,
     });
-    expect(out).toEqual(["github-copilot/claude-sonnet-4.6"]);
+    expect(out).toEqual({ models: ["github-copilot/claude-sonnet-4.6"] });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.command).toBe(hit);
     expect(calls[0]?.options).toMatchObject({
       timeout: 10_000,
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
       cwd: NEUTRAL,
     });
   });
 
-  it("returns [] without spawning when the win32 name does not resolve", () => {
+  const NOT_FOUND_WIN32 =
+    "program not found: no opencode.exe or opencode.com on PATH";
+
+  it("reports the program as not found, without spawning, when the win32 name does not resolve", () => {
     for (const pathEnv of [".", "", undefined, "C:\\npm"]) {
       const { calls, execFile } = recordingSpawn(CATALOG);
       const out = loadOpencodeCatalog({
         platform: "win32",
         pathEnv,
         isFile: (p) => p === "opencode.exe" || p === "C:\\npm\\opencode.cmd",
+        env: {},
         cwd: () => NEUTRAL,
         execFile,
       });
-      expect(out).toEqual([]);
+      expect(out).toEqual({ models: [], failure: NOT_FOUND_WIN32 });
       expect(calls).toEqual([]);
     }
   });
@@ -558,33 +565,70 @@ describe("loadOpencodeCatalog", () => {
     const out = loadOpencodeCatalog({
       platform: "win32",
       pathEnv: "C:\\opencode-test-no-such-directory",
+      env: {},
       execFile,
     });
-    expect(out).toEqual([]);
+    expect(out).toEqual({ models: [], failure: NOT_FOUND_WIN32 });
     expect(calls).toEqual([]);
   });
 
-  it("returns [] when the spawn fails or the neutral directory cannot be determined", () => {
+  it("reports a failure when the spawn fails or the neutral directory cannot be determined", () => {
     const failing = recordingSpawn(new Error("ENOENT"));
     expect(
       loadOpencodeCatalog({
         platform: "linux",
+        env: {},
         cwd: () => NEUTRAL,
         execFile: failing.execFile,
       }),
-    ).toEqual([]);
+    ).toEqual({ models: [], failure: "it could not be started: ENOENT" });
     expect(failing.calls).toHaveLength(1);
 
     const never = recordingSpawn(CATALOG);
     expect(
       loadOpencodeCatalog({
         platform: "linux",
+        env: {},
         cwd: () => {
           throw new Error("no home");
         },
         execFile: never.execFile,
       }),
-    ).toEqual([]);
+    ).toEqual({ models: [], failure: "it could not be started: no home" });
     expect(never.calls).toEqual([]);
+  });
+
+  it("takes the time limit from OW_OPENCODE_TIMEOUT_MS only when it is a positive whole number", () => {
+    const rows: [string | undefined, number, boolean][] = [
+      [undefined, 10_000, false],
+      ["250", 250, false],
+      ["60000", 60_000, false],
+      ["", 10_000, true],
+      ["0", 10_000, true],
+      ["-5", 10_000, true],
+      ["1.5", 10_000, true],
+      ["1e3", 10_000, true],
+      [" 250", 10_000, true],
+      ["250ms", 10_000, true],
+      ["9007199254740993", 10_000, true],
+    ];
+    for (const [value, limit, warns] of rows) {
+      const { calls, execFile } = recordingSpawn(CATALOG);
+      const out = loadOpencodeCatalog({
+        platform: "linux",
+        env: { OW_OPENCODE_TIMEOUT_MS: value },
+        cwd: () => NEUTRAL,
+        execFile,
+      });
+      expect(calls[0]?.options, String(value)).toMatchObject({
+        timeout: limit,
+      });
+      expect(out.warning, String(value)).toBe(
+        warns
+          ? "OW_OPENCODE_TIMEOUT_MS is not a positive whole number of milliseconds; ignored, the default limit of 10000 ms applies"
+          : undefined,
+      );
+      expect(out.failure, String(value)).toBeUndefined();
+    }
   });
 });

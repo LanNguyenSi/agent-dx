@@ -474,6 +474,8 @@ export interface RoutingStateInput extends OpencodeModelMaps {
   routingMode?: "patch" | "replace";
   /** Explicit legacy default-role updates; unrelated selections remain sticky. */
   legacyOverrideRoles?: Role[];
+  /** Updated roles whose opencode model could not be looked up: theirs stays. */
+  unresolvedOpencodeRoles?: Role[];
   /** Resolved opencode inputs supplied directly to the installer are updates. */
   updateOpencodeModels?: boolean;
   updateOpencodeClassModels?: boolean;
@@ -513,7 +515,12 @@ export function normalizeRoutingState(
         for (const tier of ROLE_TIERS[role]) {
           const defaultTier = tier === DEFAULT_TIER[role];
           const updatesLegacy =
-            defaultTier && input.legacyOverrideRoles?.includes(role);
+            defaultTier &&
+            input.legacyOverrideRoles?.includes(role) &&
+            !(
+              harness === "opencode" &&
+              input.unresolvedOpencodeRoles?.includes(role)
+            );
           const updatesResolved =
             harness === "opencode" &&
             (defaultTier

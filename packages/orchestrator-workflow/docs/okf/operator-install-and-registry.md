@@ -185,7 +185,7 @@ harnesses/profile/tiers/models/routing precedence is layered:
    `resolveInitInputs` already applies to a plain `init` re-run: for
    example `--tiers`/`--no-tiers` always overrides whatever `previous`
    (the synthetic manifest built below) carries
-   (cli-inputs.ts:390#"const tiers = opts.tiers ?? previous?.tiers ?? false;").
+   (cli-inputs.ts:392#"const tiers = opts.tiers ?? previous?.tiers ?? false;").
 2. Absent an explicit `--harness`, harnesses fall back to the target's own
    recorded harnesses, else the operator defaults, else detection, else `claude`
    (cli.ts:793-795#"else the operator defaults, else detected",

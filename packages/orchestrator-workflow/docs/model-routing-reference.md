@@ -377,6 +377,50 @@ Nested-path providers like `openrouter` (whose ids look like
 be supplied as a fully-qualified `--models` entry, e.g.
 `reviewer=openrouter/anthropic/claude-opus-4.8`.
 
+### When the lookup fails
+
+The lookup fails when `opencode models` gives no catalog. The install still
+succeeds, and one warning on stderr names the cause and the roles left without
+a model:
+
+| Cause in the warning | Meaning |
+| --- | --- |
+| `program not found` | no `opencode` on `PATH` (on Windows, no `opencode.exe` or `opencode.com`) |
+| `exit code N` | it ended with a non-zero status; the first non-empty line of its error output follows, without terminal colors and cut after 200 characters |
+| `ended by signal` | a signal ended it; the error line follows in the same way |
+| `no answer within the time limit` | it ran longer than the limit of 10 seconds |
+| `too much output` | standard output and error output together passed 8 MiB |
+| `no usable line` | it ended with status 0 and printed no `provider/model-id` line |
+| `it could not be started` | anything else, for example a file that may not be executed or a home directory that does not exist |
+
+`OW_OPENCODE_TIMEOUT_MS` changes the time limit. It takes a positive whole
+number of milliseconds; any other value, the empty string included, gives a
+warning and the default of 10000. A program that ignores the stop signal
+(`SIGTERM`) is still waited for after the limit.
+
+A failed lookup records nothing new. The `opencodeModels` and
+`opencodeClassModels` maps of the manifest stay as they were, so the next
+`init`, `apply` or `setup` without flags asks again for every role and tier
+that has no model and no earlier record. Models recorded before are kept, also
+when the run passed `--opencode-provider` or an alias through `--models`; the
+warning says so, and the flag has to be passed again. Fully-qualified
+`--models` and `--routing` values apply as usual.
+
+A successful lookup that finds no model for a role is something else: the
+install records that the role inherits the session model, and later runs do
+not ask again.
+
+To check afterwards whether models were resolved, look for the `model:` line
+in the installed files (`.opencode/agents/*.md`; a file without it inherits
+the session model, and an unresolved tier variant has no file) and at
+`.ai/workflow/manifest.json`: `routing.opencode` holds the models, and an
+`opencodeModels` or `opencodeClassModels` map records that what it names no
+model for, and `routing.opencode` does not either, inherits on purpose. To
+resolve such a record again, run with `--opencode-provider <id>`; a record in
+the operator defaults counts for `apply` too and is resolved with `setup
+--opencode-provider <id>`. An earlier version wrote that record after a failed
+lookup too.
+
 ## Effort tiers
 
 `--tiers` renders an additional per-role subagent definition for each
@@ -499,12 +543,14 @@ families:
 The variant's `model:` line is resolved the same way the base per-role model
 is (an `opencode models` catalog lookup against the auto-detected or
 `--opencode-provider`-specified provider), just keyed by the tier's model
-class instead of by role. When that lookup cannot resolve a model for a
-class, the CLI warns once on stderr and **no variant file is rendered for
+class instead of by role. When a successful lookup cannot resolve a model for
+a class, the CLI warns once on stderr and **no variant file is rendered for
 that class at all**, not a file with a missing `model:` line: a variant
 with no resolved model would carry neither a `model:` nor an effort line, an
 indistinguishable no-op duplicate of the base file with no ledger entry to
-compare it against, so `init` skips writing it entirely. This guard and its
+compare it against, so `init` skips writing it entirely (a
+[failed lookup](#when-the-lookup-fails) names those variants in its one warning
+instead). This guard and its
 warning are opencode-scoped only; Claude Code variants resolve `model:` from
 a plain alias (`haiku`/`sonnet`/`opus`/`fable`) and need no live catalog lookup, so
 they are unaffected.
