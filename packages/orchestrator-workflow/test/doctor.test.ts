@@ -155,7 +155,13 @@ function runCliWithEnv(extraEnv: Record<string, string>, ...args: string[]) {
       cwd: PACKAGE_DIR,
       encoding: "utf8",
       timeout: 60_000,
-      env: { ...process.env, [OPERATOR_HOME_ENV]: home, ...extraEnv },
+      env: {
+        ...process.env,
+        // The shell running the tests may set it, and doctor would then warn.
+        CLAUDE_CODE_EFFORT_LEVEL: "",
+        [OPERATOR_HOME_ENV]: home,
+        ...extraEnv,
+      },
     },
   );
 }
@@ -2666,7 +2672,12 @@ describe("OW_DOCTOR_TEST_LOCK_TIMEOUT_MS", () => {
       ["--import", "tsx", "src/cli.ts", "doctor", "--prune", "--json"],
       {
         cwd: PACKAGE_DIR,
-        env: { ...process.env, [OPERATOR_HOME_ENV]: home, ...extraEnv },
+        env: {
+          ...process.env,
+          CLAUDE_CODE_EFFORT_LEVEL: "",
+          [OPERATOR_HOME_ENV]: home,
+          ...extraEnv,
+        },
       },
     );
     let stdout = "";
@@ -3177,7 +3188,9 @@ describe("runDoctor: CLAUDE_CODE_EFFORT_LEVEL warning", () => {
     });
   }
 
-  it.each<[string, Record<string, string>, string[][], boolean]>([
+  it.each<
+    [string, Record<string, string>, Array<string[] | "missing">, boolean]
+  >([
     ["set, a claude target", { [VARIABLE]: "low" }, [["claude"]], true],
     [
       "set, claude only as the second harness of the second target",
@@ -3200,13 +3213,25 @@ describe("runDoctor: CLAUDE_CODE_EFFORT_LEVEL warning", () => {
       false,
     ],
     ["set, no target at all", { [VARIABLE]: "low" }, [], false],
+    [
+      "set, only a target whose directory is gone",
+      { [VARIABLE]: "low" },
+      ["missing"],
+      false,
+    ],
   ])("%s", (_name, env, targets, warns) => {
     const repos = targets.map((harnesses) => {
       const repo = makeRepo();
-      setManifestField(repo, { harnesses });
+      if (harnesses !== "missing") setManifestField(repo, { harnesses });
       return repo;
     });
+    // Registered while each one exists; a missing target is removed after.
     registerHome(defaults(), repos);
+    for (const [index, harnesses] of targets.entries()) {
+      if (harnesses === "missing") {
+        rmSync(repos[index], { recursive: true, force: true });
+      }
+    }
     const baseline = run({});
     const report = run(env);
     expect(report.envWarnings).toEqual(warns ? [WARNING] : undefined);
@@ -3360,6 +3385,34 @@ describe("runDoctor: kit paths the manifest does not list", () => {
     chmodSync(join(repo, path), 0o000);
     expect(inspect().untrackedFiles).toEqual([path]);
   });
+
+  // Root lists a directory whatever its mode, and so does Windows.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "names nothing from a directory it cannot list and keeps the rest",
+    () => {
+      const repo = makeRepo();
+      registerHome(defaults(), [repo]);
+      writeAt(repo, ".claude/agents/reviewer-xhigh.md");
+      const before = inspect();
+      writeAt(repo, ".claude/skills/orchestrator-workflow/locked/own.md");
+      const locked = join(
+        repo,
+        ".claude",
+        "skills",
+        "orchestrator-workflow",
+        "locked",
+      );
+      chmodSync(locked, 0o000);
+      try {
+        const after = inspect();
+        expect(after.untrackedFiles).toEqual(before.untrackedFiles);
+        expect(after.status).toBe(before.status);
+        expect(after.exitCode).toBe(before.exitCode);
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    },
+  );
 
   it("takes a ledger key spelled with ./ for the same file", () => {
     const repo = makeRepo();

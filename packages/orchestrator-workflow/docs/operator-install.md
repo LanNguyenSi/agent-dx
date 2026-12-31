@@ -235,9 +235,9 @@ under `.ai/workflow/templates/`. A file such as `implementer-foo.md` is not
 named, and neither are `AGENTS.md` and `CLAUDE.md`. A named file can still be
 the user's own, for example one that was already there under a kit name when
 the kit was installed, which is why the line does not call it a kit file.
-doctor only lists directories for this: it reads none of these files, lists
-nothing behind a symbolic link, and names nothing from a directory it cannot
-list.
+doctor only lists directories for this: it reads none of these files, does not
+name a symbolic link at a kit path or anything behind a link, and names nothing
+from a directory it cannot list.
 When `CLAUDE_CODE_EFFORT_LEVEL` is set to a non-empty value in the
 environment of `doctor` and at least one inspected target records the
 `claude` harness, doctor adds one warning that the variable overrides every
