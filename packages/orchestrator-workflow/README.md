@@ -268,7 +268,11 @@ pin, and the registry/locking model).
 belong to you (the installer only touches its own fenced section or import
 line); templates, skills, and subagent definitions are kit-owned and
 conflict-checked by file hash; `.ai/workflow/manifest.json` is the kit's
-state file. `apply` installs through the same path and is subject to the
+state file. A manifest that exists but cannot be used (it cannot be read, is
+no regular file, is no JSON object, or carries another `kit` value) stops
+`init` and `apply` with exit 1 before anything is written, `--force`
+included; restore it from git, or move it aside and run again, which loses
+the recorded pin, routing and file list. `apply` installs through the same path and is subject to the
 same rules, refreshing this target's entry in the operator manifest on
 every run that the [kit-version pin](docs/operator-install.md) does not
 skip (a target pinned to a different version is skipped before its entry
@@ -298,7 +302,10 @@ unedited kit files are deleted, locally edited ones are kept and reported
 (`--force` removes those too). The AGENTS.md section and the CLAUDE.md
 import line are taken out; either file is deleted only when nothing but
 init's own boilerplate remains. Kit directories are pruned only when empty,
-and run history under `.ai/runs/` is always kept. Interactive runs ask for
+and run history under `.ai/runs/` is always kept. `uninstall` exits 1 and
+removes nothing when the manifest cannot be used, or when it records no
+installed files (a hand install): delete those files by hand, as
+[INSTALL-AGENT.md](INSTALL-AGENT.md) lists them. Interactive runs ask for
 confirmation; non-interactive runs require `--yes`. A symlink on any file it would remove or edit stops it before anything is removed; a linked kit
 directory is left out of pruning with a note (see
 [Ownership and re-runs](#ownership-and-re-runs)).

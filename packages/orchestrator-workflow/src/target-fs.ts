@@ -1,16 +1,27 @@
+import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
+  fchmodSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 
 /**
  * Raised when a path the installer is about to read, write, or remove inside
@@ -150,6 +161,25 @@ export class TargetFs {
     }
   }
 
+  /**
+   * {@link kind} for a caller that must not take "cannot look" for "not
+   * there": `undefined` only when the entry is missing, and an `lstat` that
+   * fails for any other reason, such as a directory the process may not
+   * search, throws.
+   */
+  kindIfPresent(path: string): "file" | "directory" | "other" | undefined {
+    this.assertSafe(path);
+    try {
+      const stat = lstatSync(path);
+      if (stat.isFile()) return "file";
+      return stat.isDirectory() ? "directory" : "other";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+      throw error;
+    }
+  }
+
   readText(path: string): string {
     this.assertSafe(path);
     // The numeric flags make a link planted after the walk above fail with
@@ -176,6 +206,49 @@ export class TargetFs {
       writeFileSync(fd, content, "utf8");
     } finally {
       closeSync(fd);
+    }
+  }
+
+  /**
+   * Like {@link writeText}, but the content lands in a temporary sibling that
+   * is then renamed over `path`, so `path` holds either the old or the new
+   * content, never a partial one. An existing file's mode is carried over. A
+   * failed write leaves the old file and removes the temporary one.
+   */
+  writeTextAtomic(path: string, content: string): void {
+    this.assertSafe(path);
+    if (this.dryRun) return;
+    mkdirSync(dirname(path), { recursive: true });
+    let mode: number | undefined;
+    try {
+      mode = lstatSync(path).mode & 0o7777;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const temp = join(
+      dirname(path),
+      `.${basename(path)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+    );
+    const fd = openSync(
+      temp,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW,
+      0o666,
+    );
+    try {
+      try {
+        if (mode !== undefined) fchmodSync(fd, mode);
+        writeFileSync(fd, content, "utf8");
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(temp, path);
+    } catch (error) {
+      try {
+        unlinkSync(temp);
+      } catch {
+        // The write's own error is the one to report.
+      }
+      throw error;
     }
   }
 

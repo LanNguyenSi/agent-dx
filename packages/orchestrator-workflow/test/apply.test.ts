@@ -788,6 +788,28 @@ describe("apply", () => {
       expect(readOperatorManifest().targets[0]).toEqual(beforeTarget);
     }, 15_000);
 
+    it.each([[[] as string[]], [["--force"]], [["--force-pin"]]])(
+      "refuses a truncated manifest (flags %j), leaving the repo and the registry untouched",
+      (flags) => {
+        seedPinnedTarget("0.0.1");
+        const path = repoManifestPath(target);
+        writeFileSync(path, readFileSync(path, "utf8").slice(0, 60));
+        const before = snapshot(target);
+        const registry = readFileSync(operatorManifestPath(), "utf8");
+
+        const result = runApply("--target", target, ...flags, "--yes");
+        expect(result.status, result.stdout).toBe(1);
+        expect(result.stderr).toContain(
+          `Unreadable install manifest ${path}: it is not valid JSON`,
+        );
+        expect(result.stderr).toContain("move it aside and run");
+
+        expect(snapshot(target)).toEqual(before);
+        expect(readFileSync(operatorManifestPath(), "utf8")).toBe(registry);
+      },
+      30_000,
+    );
+
     it("--force-pin proceeds and advances the pin to PACKAGE_VERSION", () => {
       seedPinnedTarget("0.0.1");
 

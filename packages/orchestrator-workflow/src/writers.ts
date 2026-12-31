@@ -21,16 +21,22 @@ export function emptyReport(): Report {
  * Installs a kit-owned file. Kit-owned files are only ever overwritten with
  * --force; local edits otherwise win and are reported as conflicts. Every
  * access goes through `fs`, which refuses symbolic links in the target.
+ * With `atomic` the content replaces the file by rename instead of being
+ * written into it.
  */
 export function installFile(
   fs: TargetFs,
   report: Report,
   path: string,
   content: string,
-  options: { force: boolean },
+  options: { force: boolean; atomic?: boolean },
 ): void {
+  const write = (): void =>
+    options.atomic
+      ? fs.writeTextAtomic(path, content)
+      : fs.writeText(path, content);
   if (!fs.exists(path)) {
-    fs.writeText(path, content);
+    write();
     report.written.push(path);
     return;
   }
@@ -40,7 +46,7 @@ export function installFile(
     return;
   }
   if (options.force) {
-    fs.writeText(path, content);
+    write();
     report.updated.push(path);
     return;
   }

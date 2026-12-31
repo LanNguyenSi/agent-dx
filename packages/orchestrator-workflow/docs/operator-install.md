@@ -107,6 +107,11 @@ rule below). `apply` also takes the same install options as `init` (`--harness`,
 `--no-tiers`, `--opencode-provider`, `--force`, `--yes`), which feed the
 precedence rule above. An explicit routing file is the highest-precedence
 deep patch; leaves it omits retain their resolved baseline values.
+A target whose repo manifest exists but cannot be used (damaged, unreadable,
+or another tool's file) ends `apply` with exit `1` before anything is written:
+the repository and the operator registry stay as they were, also with
+`--force` or `--force-pin`, so a recorded pin is not lost to an overwrite. See
+[Install reference](install-reference.md) for the way out.
 
 **`doctor [--json] [--prune]`** reports every operator-registered target's
 status: `clean`, `divergent` (from the operator defaults, including routing), `version-lag`,

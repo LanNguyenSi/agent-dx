@@ -99,7 +99,24 @@ version is skipped before its entry is touched). The rules:
   the optional `knowledge` list, the opencode compatibility maps
   (`opencodeModels`, `opencodeClassModels`) when present, file hashes, and the
   first install time, and is rewritten whenever that state changes. Apart from
-  the `knowledge` field described above, do not edit it by hand.
+  the `knowledge` field described above, do not edit it by hand. It is
+  replaced atomically: a temporary sibling is renamed over it and an existing
+  file mode is kept, so a failed write leaves the previous manifest.
+- A manifest that exists but cannot be used is not the same as no install: it
+  cannot be read, is no regular file, is not valid JSON, is no JSON object, or
+  carries another `kit` value (or none). `init` and `apply` then exit `1`
+  before writing anything, in the repository or in the operator manifest,
+  also with `--force`, and `uninstall` exits `1` and removes nothing. The
+  message names the file and the reason. Restore the manifest from git, or
+  move it aside and run `init` or `apply` again; moving it aside loses the
+  recorded pin, routing and file list, and kit files that differ from the
+  shipped ones are then reported as conflicts. `doctor` reports such a target
+  `unverifiable`, and `adopt` reports `foreign-manifest`,
+  `unreadable-repo-manifest` or `unverifiable-repo-manifest`.
+- `uninstall` also exits `1` before removing anything when the manifest's file
+  list is empty (a hand install, or a list whose every entry was dropped on
+  read): the manifest, the `AGENTS.md` section and the `CLAUDE.md` import
+  stay, and the files must be removed by hand.
 - Symbolic links in the target repository are refused, never followed. A git
   checkout can contain links, for example `AGENTS.md` pointing at a file
   outside the repository, and following one would edit or create a file
@@ -133,8 +150,9 @@ model or effort, exits `2` for all three commands (a missing model does not end 
 Codex the catalog is parsed but not checked. Any other failure exits
 `1`, for example a missing target directory, an unknown harness or profile,
 a missing or unreadable operator manifest for `apply`, a symbolic link on a
-path the installer would touch (see "Ownership and re-runs"), or `uninstall`
-without `--yes` in a non-interactive session. Every other run exits `0`, including an
+path the installer would touch or a target manifest that cannot be used (see
+"Ownership and re-runs"), `uninstall` on a manifest that records no installed
+files, or `uninstall` without `--yes` in a non-interactive session. Every other run exits `0`, including an
 `apply` skipped by a pin and an install that reported conflicts. `doctor`,
 `adopt`, `validate-review-report`, `validate-briefing`, and the `run`
 commands have their own exit codes, listed in [Operator-level install](operator-install.md), the
