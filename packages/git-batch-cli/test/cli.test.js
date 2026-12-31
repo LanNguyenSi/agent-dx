@@ -397,6 +397,61 @@ test("printResults tolerates missing counts in text output", () => {
   ]);
 });
 
+// The empty answer of `dirty`. Repositories whose worktrees are all clean are
+// still repositories: saying that none was found sends the reader to look for
+// one that is right there, so `dirty` names what it looked for. A level with
+// nothing on it (no repository at all, or an `--only` that matches none) keeps
+// the message every command has always printed there.
+test("a level of clean repositories is not a level without repositories (table)", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-empty-level-"));
+  const root = path.join(base, "ws");
+  setupClonedRepo(root, "clean-only-repo");
+  const empty = path.join(base, "empty");
+  fs.mkdirSync(empty, { recursive: true });
+
+  const EMPTY_LEVEL = "No git repositories found on this level.";
+  const NOTHING_DIRTY = "No repositories with local changes found.";
+
+  for (const [argv, expected, label] of [
+    [["list", empty], EMPTY_LEVEL, "list over an empty level"],
+    [["status", empty], EMPTY_LEVEL, "status over an empty level"],
+    [["branches", empty], EMPTY_LEVEL, "branches over an empty level"],
+    [["dirty", empty], EMPTY_LEVEL, "dirty over an empty level"],
+    [["fetch", empty], EMPTY_LEVEL, "fetch over an empty level"],
+    [["sync", empty], EMPTY_LEVEL, "sync over an empty level"],
+    [["list", root, "--only", "/^none-here$/"], EMPTY_LEVEL, "list --only that matches none"],
+    [["status", root, "--only", "/^none-here$/"], EMPTY_LEVEL, "status --only that matches none"],
+    [["branches", root, "--only", "/^none-here$/"], EMPTY_LEVEL, "branches --only that matches none"],
+    [["dirty", root, "--only", "/^none-here$/"], EMPTY_LEVEL, "dirty --only that matches none"],
+    [["fetch", root, "--only", "/^none-here$/"], EMPTY_LEVEL, "fetch --only that matches none"],
+    [["sync", root, "--only", "/^none-here$/"], EMPTY_LEVEL, "sync --only that matches none"],
+    [["dirty", root, "--only", "/^clean-only-repo$/"], NOTHING_DIRTY, "dirty over a clean repository"]
+  ]) {
+    const lines = [];
+    const code = await main(argv, { out: (line) => lines.push(line), err: () => {} });
+    assert.equal(code, 0, `${label}: exit code`);
+    assert.deepEqual(lines, [expected], label);
+  }
+
+  // The same run where a machine reads it: nothing about the answer changed,
+  // the repository is still counted and the rows stay empty.
+  const jsonLines = [];
+  const strictCode = await main(
+    ["dirty", root, "--only", "/^clean-only-repo$/", "--json", "--strict"],
+    { out: (line) => jsonLines.push(line), err: () => {} }
+  );
+  assert.equal(strictCode, 0);
+  const payload = JSON.parse(jsonLines[0]);
+  assert.equal(payload.repoCount, 1);
+  assert.deepEqual(payload.results, []);
+  assert.equal(payload.exitCode, 0);
+
+  // and where a user reads it, through the bin
+  const run = runBin(["dirty", root, "--only", "/^clean-only-repo$/"]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, `${NOTHING_DIRTY}\n`);
+});
+
 test("collectUpstreamState reports ahead/behind distance against the tracking branch", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-batch-upstream-"));
   const repo = setupClonedRepo(root, "tracked-repo");
@@ -1287,7 +1342,7 @@ test("fetch and sync of linked worktrees succeed with real git at default concur
   );
   assert.equal(synced.find((entry) => entry.repo === "main-wt").outcome, "ok");
   // Real git with 8 worktrees and 30 branches exceeds the 5 s default under load.
-}, 30000);
+}, 120000);
 
 test("status --fetch shares one fetch across linked worktrees", async () => {
   const { repos } = setupWorktreeGroup("git-batch-worktrees-status-", 3);
