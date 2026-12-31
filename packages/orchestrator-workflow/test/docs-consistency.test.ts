@@ -5233,13 +5233,13 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     doc: "operator-install-and-registry.md",
     kind: "duplicate-citation",
     real: "packages/orchestrator-workflow/src/cli.ts",
-    start: 1584,
-    end: 1595,
+    start: 1592,
+    end: 1603,
     anchorKey: "3378a4b9",
-    paragraphLine: 339,
-    secondCitationLine: 347,
+    paragraphLine: 341,
+    secondCitationLine: 349,
     claim:
-      "the `adopt` paragraph makes two different claims about the same single write call -- first that the action writes nothing but the operator manifest, then at line 347 that the same call bootstraps a missing operator manifest from the target's own recorded settings; `adopt` has no second write call the repeat could have walked on to.",
+      "the `adopt` paragraph makes two different claims about the same single write call -- first that the action writes nothing but the operator manifest, then at line 349 that the same call bootstraps a missing operator manifest from the target's own recorded settings; `adopt` has no second write call the repeat could have walked on to.",
   },
   {
     doc: "run-state-lifecycle-and-markers.md",
@@ -5329,13 +5329,13 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     doc: "operator-install-and-registry.md",
     kind: "wrong-sibling-anchor",
     real: "packages/orchestrator-workflow/src/doctor.ts",
-    start: 165,
-    end: 182,
+    start: 187,
+    end: 206,
     anchorKey: "9ff75269",
     paragraphLine: 278,
-    uncitedLines: [161],
+    uncitedLines: [183],
     claim:
-      "the sentence names the `--json` subset interface by name; line 182 closes that interface, whose own field declaration sits just above it, while uncited line 161 is the identical field on the superset interface the very same sentence contrasts it against.",
+      "the sentence names the `--json` subset interface by name; line 206 closes that interface, whose own field declaration sits just above it, while uncited line 183 is the identical field on the superset interface the very same sentence contrasts it against.",
   },
   // The next entry covers both uncited skill asset reads (the SKILL.md read
   // and the references loop) for the per-template read that the first bullet
@@ -5813,9 +5813,9 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     end: 1125,
     anchorKey: "39280272",
     paragraphLine: 181,
-    uncitedLines: [1596],
+    uncitedLines: [1604],
     claim:
-      "the sentence describes the `apply` command registering its target; line 1125 is `apply`'s own `upsertOperatorTarget` call, while uncited 1596 is the byte-identical call inside the `adopt` command, a different command the sentence does not name.",
+      "the sentence describes the `apply` command registering its target; line 1125 is `apply`'s own `upsertOperatorTarget` call, while uncited 1604 is the byte-identical call inside the `adopt` command, a different command the sentence does not name.",
   },
   {
     doc: "operator-install-and-registry.md",
@@ -5837,9 +5837,9 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     end: 908,
     anchorKey: "ff006a49",
     paragraphLine: 241,
-    uncitedLines: [1294, 1628],
+    uncitedLines: [1295, 1636],
     claim:
-      'line 908 cites ``Operator manifest at ${esc(join(home, "manifest.json"))} is unreadable; b…`; uncited 1294 and 1628 is instead line 1294 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`; and line 1628 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`, a different site the citing sentence never names.',
+      'line 908 cites ``Operator manifest at ${esc(join(home, "manifest.json"))} is unreadable; b…`; uncited 1295 and 1636 is instead line 1295 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`; and line 1636 in ``Operator manifest at ${manifestPath} is unreadable; back it up and r…`, a different site the citing sentence never names.',
   },
   {
     doc: "operator-install-and-registry.md",
@@ -5849,9 +5849,9 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     end: 915,
     anchorKey: "16d2e79a",
     paragraphLine: 242,
-    uncitedLines: [1283],
+    uncitedLines: [1284],
     claim:
-      "the sentence describes `apply`'s own absent-operator-manifest error path; line 915 is that command's console.error call, while uncited 1283 is the byte-identical message inside `doctor`'s own no-operator-manifest error path, a different command the sentence does not name.",
+      "the sentence describes `apply`'s own absent-operator-manifest error path; line 915 is that command's console.error call, while uncited 1284 is the byte-identical message inside `doctor`'s own no-operator-manifest error path, a different command the sentence does not name.",
   },
   {
     doc: "operator-install-and-registry.md",
@@ -5861,9 +5861,9 @@ const SIBLING_GUARD_BUNDLE_ALLOWLIST: SiblingGuardAllowlistEntry[] = [
     end: 120,
     anchorKey: "b74f7510",
     paragraphLine: 243,
-    uncitedLines: [1506],
+    uncitedLines: [1514],
     claim:
-      "line 120 cites `console.error(`Target is not a directory: ${esc(targetDir)}`);`; uncited 1506 is instead line 1506 in ``Target is not a directory: ${targetDir}`,`, a different site the citing sentence never names.",
+      "line 120 cites `console.error(`Target is not a directory: ${esc(targetDir)}`);`; uncited 1514 is instead line 1514 in ``Target is not a directory: ${targetDir}`,`, a different site the citing sentence never names.",
   },
   {
     doc: "review-gate-and-waivers.md",

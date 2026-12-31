@@ -221,6 +221,31 @@ any project instruction file. Codex layers profiles, a system file, managed laye
 and `-c key=value` session flags over that resolution; this check
 considers none of them. Like the routing gap, such a warning never
 changes the target status or the doctor exit code.
+For each target whose manifest it reads, doctor also names the files that
+sit at a kit path although the manifest does not list them: one
+`untracked: <path> (kit path not in the manifest)` line each, sorted
+(`untrackedFiles` in JSON, omitted when there is none). Kit paths are exact
+names, checked whatever harnesses, profile and tiers the target records:
+`<role>.md` and `<role>-<tier>.md`, for every role and each of its
+non-default tiers, under `.claude/agents/` and `.opencode/agents/`; the
+`.toml` files of the same names under `.codex/agents/`; every file below the
+`orchestrator-workflow` skill directory under `.claude/skills/`,
+`.agents/skills/` and `.opencode/skills/`; and the shipped template names
+under `.ai/workflow/templates/`. A file such as `implementer-foo.md` is not
+named, and neither are `AGENTS.md` and `CLAUDE.md`. A named file can still be
+the user's own, for example one that was already there under a kit name when
+the kit was installed, which is why the line does not call it a kit file.
+doctor only lists directories for this: it reads none of these files, does not
+name a symbolic link at a kit path or anything behind a link, and names nothing
+from a directory it cannot list.
+When `CLAUDE_CODE_EFFORT_LEVEL` is set to a non-empty value in the
+environment of `doctor` and at least one inspected target records the
+`claude` harness, doctor adds one warning that the variable overrides every
+pinned effort: an `env:` line, `envWarnings` at the top level in JSON. doctor
+sees only its own shell, so a value that a Claude Code session gets from
+elsewhere, such as the `env` block of a settings file, is not detected.
+Neither this warning nor an untracked file changes a target status or the
+doctor exit code.
 
 **`adopt [dir] [--json]`** brings a repository that already has the kit installed,
 by hand or by an earlier `init`, under the operator's management without
