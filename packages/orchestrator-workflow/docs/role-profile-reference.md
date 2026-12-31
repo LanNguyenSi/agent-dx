@@ -42,6 +42,14 @@ not clean in that sense: the downgrade's now-untracked
 manifest's file ledger, so uninstall leaves them on disk without reporting
 them at all.
 
+For a registered target, `doctor` does report such leftovers: it names each
+file at a kit path that the manifest does not list as `untracked` (kit path
+not in the manifest), which also covers a user's own file under a kit name.
+It also warns when `CLAUDE_CODE_EFFORT_LEVEL`, which overrides every pinned
+effort, is set and a target uses Claude Code. That check sees only the shell
+`doctor` runs in, not the environment of a Claude Code session. See
+[Operator-level install](operator-install.md) for both.
+
 The same override-vs-persist and downgrade-note rules apply to `--tiers`
 (rendering the additional `<role>-<tier>.md` variant files); see [Model
 routing reference: Effort tiers](model-routing-reference.md#effort-tiers)

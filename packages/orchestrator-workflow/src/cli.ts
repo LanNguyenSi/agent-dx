@@ -1271,6 +1271,7 @@ program
           pruned: report.pruned,
           exitCode: report.exitCode,
           unvalidatedDropped: report.unvalidatedDropped,
+          ...(report.envWarnings ? { envWarnings: report.envWarnings } : {}),
           ...(report.error ? { error: report.error } : {}),
         }),
       );
@@ -1300,6 +1301,9 @@ program
     console.log(
       `Operator home: ${esc(report.operatorHome)} (kit v${report.operatorVersion})`,
     );
+    for (const warning of report.envWarnings ?? []) {
+      console.log(`env: ${esc(warning)}`);
+    }
 
     const counts = new Map<string, number>();
     for (const target of report.targets) {
@@ -1398,6 +1402,10 @@ function printTargetDetail(
   // Run-pointer warnings print for every status, for the same reason.
   for (const warning of target.pointerWarnings ?? []) {
     console.log(`  pointer: ${esc(warning)}`);
+  }
+  // Untracked files print for every status, for the same reason.
+  for (const file of target.untrackedFiles ?? []) {
+    console.log(`  untracked: ${esc(file)} (kit path not in the manifest)`);
   }
   const showsVersionLagDetail =
     (target.status === "version-lag" ||

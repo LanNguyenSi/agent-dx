@@ -1,19 +1,26 @@
 import { parse as parseToml } from "@iarna/toml";
 import { createHash } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
-import type { Stats } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 
-import { PACKAGE_VERSION } from "./assets.js";
+import { listTemplateNames, PACKAGE_VERSION } from "./assets.js";
 import type { Manifest } from "./init.js";
 import {
   MANIFEST_PATH,
+  SKILL_NAME,
   knowledgeEntryProblems,
   readInstalledManifest,
 } from "./init.js";
 import type { Profile, Role } from "./models.js";
-import { DEFAULT_MODELS, rolesForProfile } from "./models.js";
+import {
+  DEFAULT_MODELS,
+  DEFAULT_TIER,
+  ROLE_TIERS,
+  ROLES,
+  rolesForProfile,
+} from "./models.js";
 import {
   FileTooLargeError,
   OVER_READ_LIMIT,
@@ -127,6 +134,21 @@ export interface TargetReport {
    * other warnings, these never change `status` or the doctor exit code.
    */
   pointerWarnings?: string[];
+  /**
+   * Files of this target that sit at a kit path but are not in the file
+   * ledger of its manifest, relative to the target and sorted (see
+   * {@link computeUntrackedFiles}). Such a file can be a leftover of the kit
+   * or the user's own file under a kit name. Omitted when there is none.
+   * Printed as `untracked:` detail lines in the human output. Like the
+   * warnings above, these never change `status` or the doctor exit code.
+   */
+  untrackedFiles?: string[];
+  /**
+   * Whether the target's manifest records the `claude` harness; `false` when
+   * the manifest was not read. Not part of the `--json` contract: `runDoctor`
+   * uses it for {@link DoctorReport.envWarnings}.
+   */
+  claudeHarness: boolean;
   /** Human-output-only: the repo's own profile, or null when unknown. */
   repoProfile: Profile | null;
   /** Human-output-only: the operator default profile, for the comparison line. */
@@ -177,6 +199,8 @@ export interface TargetReportJson {
   codexWarnings?: string[];
   /** See {@link TargetReport.pointerWarnings}. */
   pointerWarnings?: string[];
+  /** See {@link TargetReport.untrackedFiles}. */
+  untrackedFiles?: string[];
   versionLag: boolean;
   reason: string | null;
 }
@@ -200,6 +224,9 @@ export function targetReportToJson(report: TargetReport): TargetReportJson {
       : {}),
     ...(report.pointerWarnings?.length
       ? { pointerWarnings: report.pointerWarnings }
+      : {}),
+    ...(report.untrackedFiles?.length
+      ? { untrackedFiles: report.untrackedFiles }
       : {}),
     versionLag: report.versionLag,
     reason: report.reason,
@@ -256,6 +283,14 @@ export interface DoctorReport {
   targets: TargetReport[];
   pruned: string[];
   exitCode: 0 | 1 | 2;
+  /**
+   * Warnings about the environment doctor itself runs in, not about one
+   * target: `CLAUDE_CODE_EFFORT_LEVEL` is set to a non-empty value and at
+   * least one inspected target records the `claude` harness. Only the shell
+   * of doctor is seen. Omitted when there is none; never changes a status or
+   * the exit code.
+   */
+  envWarnings?: string[];
   /**
    * The count of raw `targets` array entries in the on-disk operator
    * manifest that `readOperatorManifest`'s own per-entry validation
@@ -329,6 +364,100 @@ function computeDriftFiles(targetPath: string, manifest: Manifest): string[] {
     }
   }
   return drifted;
+}
+
+/** Where each harness keeps its role files, and their extension. */
+const ROLE_FILE_DIRS: ReadonlyArray<{ dir: string; extension: string }> = [
+  { dir: join(".claude", "agents"), extension: ".md" },
+  { dir: join(".codex", "agents"), extension: ".toml" },
+  { dir: join(".opencode", "agents"), extension: ".md" },
+];
+
+/** The kit's own skill directories; every file below one is at a kit path. */
+const KIT_SKILL_DIRS: readonly string[] = [
+  ".claude",
+  ".agents",
+  ".opencode",
+].map((harnessDir) => join(harnessDir, "skills", SKILL_NAME));
+
+/** The names of the role files the kit can write, without their extension:
+ * each role, and each of its tiers that has a file of its own. */
+function roleFileNames(): string[] {
+  return ROLES.flatMap((role) => [
+    role,
+    ...ROLE_TIERS[role]
+      .filter((tier) => tier !== DEFAULT_TIER[role])
+      .map((tier) => `${role}-${tier}`),
+  ]);
+}
+
+/**
+ * The files at a kit path that the manifest's ledger does not list, as sorted
+ * paths relative to the target. Kit paths are exact names, whatever harnesses,
+ * profile and tiers the manifest records: the role files of all roles and
+ * tiers of the three harnesses, every file below the kit's skill directories,
+ * and the shipped template names. Directories are listed and nothing is read.
+ * A symbolic link is never listed or followed, and a directory that cannot be
+ * listed contributes nothing.
+ */
+function computeUntrackedFiles(
+  targetPath: string,
+  manifest: Manifest,
+): string[] {
+  const fs = new TargetFs(targetPath);
+  const entriesOf = (relativeDir: string): Dirent[] => {
+    const dir = join(targetPath, relativeDir);
+    try {
+      // `kind` throws for a link on the way, which `readdirSync` would follow.
+      if (fs.kind(dir) !== "directory") return [];
+      return readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+  };
+  const found: string[] = [];
+  const addFiles = (relativeDir: string, names: ReadonlySet<string>): void => {
+    for (const entry of entriesOf(relativeDir)) {
+      if (entry.isFile() && names.has(entry.name)) {
+        found.push(join(relativeDir, entry.name));
+      }
+    }
+  };
+  const addTree = (relativeDir: string): void => {
+    for (const entry of entriesOf(relativeDir)) {
+      const path = join(relativeDir, entry.name);
+      if (entry.isDirectory()) addTree(path);
+      else if (entry.isFile()) found.push(path);
+    }
+  };
+
+  const roles = roleFileNames();
+  for (const { dir, extension } of ROLE_FILE_DIRS) {
+    addFiles(dir, new Set(roles.map((name) => `${name}${extension}`)));
+  }
+  for (const dir of KIT_SKILL_DIRS) addTree(dir);
+  addFiles(join(".ai", "workflow", "templates"), new Set(listTemplateNames()));
+
+  // A ledger key such as `./.claude/agents/reviewer.md` names the same file.
+  const listed = new Set(
+    Object.keys(manifest.files).map((key) => normalize(key)),
+  );
+  return found.filter((path) => !listed.has(path)).sort();
+}
+
+/** Claude Code takes this variable over the `effort:` of every agent file. */
+const EFFORT_OVERRIDE_ENV = "CLAUDE_CODE_EFFORT_LEVEL";
+
+/** See {@link DoctorReport.envWarnings}. */
+function computeEnvWarnings(
+  env: Record<string, string | undefined>,
+  targets: TargetReport[],
+): string[] {
+  if (!env[EFFORT_OVERRIDE_ENV]) return [];
+  if (!targets.some((target) => target.claudeHarness)) return [];
+  return [
+    `${EFFORT_OVERRIDE_ENV} is set in the environment of this doctor run: it overrides every pinned effort of the Claude Code agents (doctor sees only its own shell)`,
+  ];
 }
 
 /** The kit-wide implicit default knowledge-bundle location every site falls
@@ -437,7 +566,8 @@ export interface CodexBudgetInputs {
   /** The user home directory, the fallback root when `env` has no
    * `CODEX_HOME`: the user file is then `<homeDir>/.codex/config.toml`. */
   homeDir: string;
-  /** The environment, read for `CODEX_HOME`. */
+  /** The environment, read for `CODEX_HOME`; `runDoctor` also reads
+   * `CLAUDE_CODE_EFFORT_LEVEL` from it. */
   env: Record<string, string | undefined>;
 }
 
@@ -768,6 +898,7 @@ function baseReport(
     repoTiers: null,
     operatorTiers: operator.defaults.tiers,
     divergentModelRoles: [],
+    claudeHarness: false,
     versionLag: false,
     reason,
   };
@@ -859,6 +990,7 @@ export function inspectTarget(
   }
 
   const driftFiles = computeDriftFiles(target.path, manifest);
+  const untrackedFiles = computeUntrackedFiles(target.path, manifest);
 
   const divergentModelRoles = rolesForProfile(manifest.profile).filter(
     (role) =>
@@ -934,6 +1066,8 @@ export function inspectTarget(
     ...(knowledgeWarnings.length > 0 ? { knowledgeWarnings } : {}),
     ...(codexWarnings.length > 0 ? { codexWarnings } : {}),
     ...(pointerWarnings.length > 0 ? { pointerWarnings } : {}),
+    ...(untrackedFiles.length > 0 ? { untrackedFiles } : {}),
+    claudeHarness: manifest.harnesses.includes("claude"),
     repoProfile: manifest.profile,
     operatorProfile: operator.defaults.profile,
     repoTiers: manifest.tiers,
@@ -1043,12 +1177,16 @@ function attachPointerWarnings(report: TargetReport): TargetReport {
  * as stale after 30 s, so it runs after the lock is released, for the targets
  * that stay registered. No child process may start inside the lock.
  *
+ * `envWarnings` reports what the environment of this process does to the
+ * inspected targets (see {@link DoctorReport.envWarnings}).
+ *
  * `options.lockOptions` is exposed only so tests can shrink
  * `updateOperatorManifest`'s lock-acquire timeout/staleness/poll windows
  * below their production defaults (see `OperatorManifestLockOptions`);
  * production callers should omit it entirely. `options.codexInputs` is
  * likewise test-only: it replaces the real home directory and `process.env`
- * the Codex user-config layer of {@link TargetReport.codexWarnings} reads.
+ * the Codex user-config layer of {@link TargetReport.codexWarnings} reads,
+ * and that `process.env` for {@link DoctorReport.envWarnings}.
  * `updateOperatorManifest`
  * (via `withOperatorManifestLock`) can itself throw rather than return,
  * most commonly `OperatorManifestLockTimeoutError` (another
@@ -1209,6 +1347,10 @@ export function runDoctor(
   )
     ? 1
     : 0;
+  const envWarnings = computeEnvWarnings(
+    options.codexInputs?.env ?? process.env,
+    targets,
+  );
 
   return {
     operatorHome: home,
@@ -1217,6 +1359,7 @@ export function runDoctor(
     pruned,
     exitCode,
     unvalidatedDropped,
+    ...(envWarnings.length > 0 ? { envWarnings } : {}),
     ...(backupPath !== undefined ? { backupPath } : {}),
     ...(pruneWarnings !== undefined ? { pruneWarnings } : {}),
   };

@@ -532,7 +532,14 @@ But when the harness environment sets `CLAUDE_CODE_EFFORT_LEVEL`, that
 environment variable wins over the frontmatter `effort:` on every installed
 agent, tier variants and default files alike, not just the one this feature
 adds. Check for it before relying on a specific tier variant's requested
-effort actually taking effect.
+effort actually taking effect. `doctor` warns (an `env:` line, `envWarnings`
+in JSON) when the variable is set to a non-empty value in its own environment
+and at least one inspected target records the `claude` harness. It sees only
+the shell `doctor` runs in, so no warning does not show that a Claude Code
+session runs without the variable. Separately, `doctor` names a tier file that
+a target's manifest no longer lists, or any other file at a kit path, as
+`untracked` (kit path not in the manifest); see
+[Operator-level install](operator-install.md).
 
 The pin is also emitted unconditionally regardless of which model the role
 resolves to via `--models`, including a model with no effort support at all

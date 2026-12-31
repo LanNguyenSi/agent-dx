@@ -169,7 +169,7 @@ export interface KnowledgeBundle {
   repoRoot: string;
 }
 
-const SKILL_NAME = "orchestrator-workflow";
+export const SKILL_NAME = "orchestrator-workflow";
 export const MANIFEST_PATH = join(".ai", "workflow", "manifest.json"); // shared with doctor.ts/cli.ts (L9); see readInstalledManifest below
 
 export interface Manifest extends OpencodeModelMaps {

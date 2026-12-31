@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1210,6 +1210,25 @@ describe("CLI human output: repository-controlled text is escaped", () => {
           env: {},
           want: [
             `Operator home: ${evilHome.replace(EVIL, "")}${ESCAPED} (kit v`,
+          ],
+        };
+      },
+    },
+    {
+      field: "untracked file name",
+      run: () => {
+        const repo = makeRepo();
+        writeFileSync(
+          join(repo, ".claude", "skills", "orchestrator-workflow", `x${EVIL}`),
+          "",
+          "utf8",
+        );
+        registerHome(defaults(), [repo]);
+        return {
+          args: [],
+          env: {},
+          want: [
+            `untracked: ${join(".claude", "skills", "orchestrator-workflow", "x")}${ESCAPED} (kit path not in the manifest)`,
           ],
         };
       },
@@ -3142,5 +3161,287 @@ describe("CLI --json: repository-controlled text carries no raw DEL, C1 or bidi 
     const value = pick(JSON.parse(result.stdout));
     expect(value).toContain(HOSTILE);
     expect(value).toContain(carrier);
+  });
+});
+
+describe("runDoctor: CLAUDE_CODE_EFFORT_LEVEL warning", () => {
+  const VARIABLE = "CLAUDE_CODE_EFFORT_LEVEL";
+  const WARNING =
+    "CLAUDE_CODE_EFFORT_LEVEL is set in the environment of this doctor run: " +
+    "it overrides every pinned effort of the Claude Code agents " +
+    "(doctor sees only its own shell)";
+
+  function run(env: Record<string, string>) {
+    return runDoctor(home, {
+      codexInputs: { homeDir: join(home, "fake-user-home"), env },
+    });
+  }
+
+  it.each<[string, Record<string, string>, string[][], boolean]>([
+    ["set, a claude target", { [VARIABLE]: "low" }, [["claude"]], true],
+    [
+      "set, claude only as the second harness of the second target",
+      { [VARIABLE]: "low" },
+      [["codex"], ["opencode", "claude"]],
+      true,
+    ],
+    [
+      "set, two claude targets give one warning",
+      { [VARIABLE]: "max" },
+      [["claude"], ["claude"]],
+      true,
+    ],
+    ["not set", {}, [["claude"]], false],
+    ["empty", { [VARIABLE]: "" }, [["claude"]], false],
+    [
+      "set, no target uses claude",
+      { [VARIABLE]: "low" },
+      [["codex"], ["opencode"], []],
+      false,
+    ],
+    ["set, no target at all", { [VARIABLE]: "low" }, [], false],
+  ])("%s", (_name, env, targets, warns) => {
+    const repos = targets.map((harnesses) => {
+      const repo = makeRepo();
+      setManifestField(repo, { harnesses });
+      return repo;
+    });
+    registerHome(defaults(), repos);
+    const baseline = run({});
+    const report = run(env);
+    expect(report.envWarnings).toEqual(warns ? [WARNING] : undefined);
+    expect(report.targets).toEqual(baseline.targets);
+    expect(report.exitCode).toBe(baseline.exitCode);
+  });
+
+  it.each([
+    ["set", "high", true],
+    ["empty", "", false],
+  ])(
+    "CLI text and --json read the process environment: %s",
+    (_name, value, warns) => {
+      registerHome(defaults(), [makeRepo()]);
+      const human = runCliWithEnv({ [VARIABLE]: value });
+      const json = runCliWithEnv({ [VARIABLE]: value }, "--json");
+      expect(human.stdout.split("\n").includes(`env: ${WARNING}`)).toBe(warns);
+      expect(JSON.parse(json.stdout).envWarnings).toEqual(
+        warns ? [WARNING] : undefined,
+      );
+      expect(human.status).toBe(0);
+      expect(json.status).toBe(0);
+    },
+  );
+});
+
+describe("runDoctor: kit paths the manifest does not list", () => {
+  function inspect() {
+    const report = runDoctor(home, {
+      codexInputs: { homeDir: join(home, "fake-user-home"), env: {} },
+    });
+    return { ...report.targets[0], exitCode: report.exitCode };
+  }
+
+  function writeAt(root: string, path: string, text = "own\n"): void {
+    const file = join(root, ...path.split("/"));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text, "utf8");
+  }
+
+  function ledger(repo: string): Record<string, string> {
+    return JSON.parse(
+      readFileSync(join(repo, ".ai", "workflow", "manifest.json"), "utf8"),
+    ).files;
+  }
+
+  it("names every file the kit installs for three harnesses and all tiers once the ledger no longer lists it", () => {
+    const repo = mkdtempSync(join(tmpdir(), "ow-doctor-repo-"));
+    repos.push(repo);
+    runInit({
+      targetDir: repo,
+      harnesses: ["claude", "codex", "opencode"],
+      models: { ...DEFAULT_MODELS },
+      tiers: true,
+      opencodeClassModels: {
+        small: "anthropic/claude-haiku-4-5",
+        medium: "anthropic/claude-sonnet-4-6",
+        large: "anthropic/claude-opus-4-8",
+        xlarge: "anthropic/claude-fable-5",
+      },
+    });
+    registerHome(defaults(), [realpathSync(repo)]);
+    const installed = Object.keys(ledger(repo))
+      .filter((path) => path !== join(".ai", "runs", ".gitkeep"))
+      .sort();
+    expect(installed).toContain(
+      join(".opencode", "agents", "implementer-xhigh.md"),
+    );
+    const before = inspect();
+    expect(before.untrackedFiles).toBeUndefined();
+
+    setManifestField(repo, { files: {} });
+    const after = inspect();
+    // AGENTS.md and CLAUDE.md exist too and are not kit paths.
+    expect(after.untrackedFiles).toEqual(installed);
+    expect(after.status).toBe(before.status);
+    expect(after.exitCode).toBe(before.exitCode);
+  });
+
+  it.each<[string, string, boolean]>([
+    [
+      "a tier file on an install without tiers",
+      ".claude/agents/reviewer-xhigh.md",
+      true,
+    ],
+    [
+      "a codex role file on a claude-only install",
+      ".codex/agents/advisor-xhigh.toml",
+      true,
+    ],
+    ["an opencode tier file", ".opencode/agents/explorer-low.md", true],
+    [
+      "a skill reference the kit does not ship",
+      ".agents/skills/orchestrator-workflow/references/retired.md",
+      true,
+    ],
+    [
+      "a file deeper in a kit skill directory",
+      ".opencode/skills/orchestrator-workflow/notes/deep/own.txt",
+      true,
+    ],
+    [
+      "a user's role file under another name",
+      ".claude/agents/implementer-foo.md",
+      false,
+    ],
+    [
+      "the default tier, which has no file of its own",
+      ".claude/agents/implementer-medium.md",
+      false,
+    ],
+    [
+      "a tier the role does not have",
+      ".claude/agents/task-slicer-xhigh.md",
+      false,
+    ],
+    [
+      "a role name with another harness's extension",
+      ".codex/agents/reviewer.md",
+      false,
+    ],
+    [
+      "a directory under a role file name",
+      ".opencode/agents/advisor.md/own.md",
+      false,
+    ],
+    [
+      "a skill whose name only starts like the kit's",
+      ".claude/skills/orchestrator-workflow-own/SKILL.md",
+      false,
+    ],
+    ["a user's own template", ".ai/workflow/templates/own.md", false],
+  ])("%s", (_name, path, listed) => {
+    const repo = makeRepo();
+    registerHome(defaults(), [repo]);
+    const before = inspect();
+    writeAt(repo, path);
+    const after = inspect();
+    expect(after.untrackedFiles).toEqual(
+      listed ? [join(...path.split("/"))] : undefined,
+    );
+    expect(after.status).toBe(before.status);
+    expect(after.exitCode).toBe(before.exitCode);
+  });
+
+  it("lists a file it may not read, so it does not read it", () => {
+    const repo = makeRepo();
+    registerHome(defaults(), [repo]);
+    const path = join(".claude", "agents", "reviewer-xhigh.md");
+    writeAt(repo, ".claude/agents/reviewer-xhigh.md");
+    chmodSync(join(repo, path), 0o000);
+    expect(inspect().untrackedFiles).toEqual([path]);
+  });
+
+  it("takes a ledger key spelled with ./ for the same file", () => {
+    const repo = makeRepo();
+    registerHome(defaults(), [repo]);
+    const files = ledger(repo);
+    const spelled = Object.fromEntries(
+      Object.entries(files).map(([path, hash]) => [`./${path}`, hash]),
+    );
+    setManifestField(repo, { files: spelled });
+    expect(inspect().untrackedFiles).toBeUndefined();
+  });
+
+  /** Links `path` in `repo` to a directory outside it that holds `inside`,
+   * or, with no `inside`, to a file there. */
+  function link(repo: string, path: string, inside?: string): void {
+    const outside = mkdtempSync(join(tmpdir(), "ow-doctor-outside-"));
+    repos.push(outside);
+    writeAt(outside, inside ?? "file.md");
+    const at = join(repo, ...path.split("/"));
+    rmSync(at, { recursive: true, force: true });
+    mkdirSync(dirname(at), { recursive: true });
+    symlinkSync(inside ? outside : join(outside, "file.md"), at);
+  }
+
+  it.each<[string, string, string?]>([
+    ["a role file", ".claude/agents/reviewer-xhigh.md"],
+    ["an agents directory", ".codex/agents", "implementer.toml"],
+    ["a harness directory", ".opencode", "agents/explorer.md"],
+    [
+      "a directory above a skill directory",
+      ".claude/skills",
+      "orchestrator-workflow/SKILL.md",
+    ],
+    ["a skill directory", ".agents/skills/orchestrator-workflow", "SKILL.md"],
+    [
+      "a file in a skill directory",
+      ".claude/skills/orchestrator-workflow/own.md",
+    ],
+    [
+      "a directory in a skill directory",
+      ".claude/skills/orchestrator-workflow/more",
+      "a.md",
+    ],
+    ["the templates directory", ".ai/workflow/templates", "00-goal.md"],
+  ])("lists nothing behind a link: %s", (_name, path, inside) => {
+    const repo = mkdtempSync(join(tmpdir(), "ow-doctor-repo-"));
+    repos.push(repo);
+    // Templates only, so no harness directory is in the way of the link.
+    runInit({ targetDir: repo, harnesses: [], models: { ...DEFAULT_MODELS } });
+    setManifestField(repo, { files: {} });
+    link(repo, path, inside);
+    registerHome(defaults(), [realpathSync(repo)]);
+    const listed = inspect().untrackedFiles ?? [];
+    expect(
+      listed.filter((file) => !file.startsWith(join(".ai", "workflow"))),
+    ).toEqual([]);
+    expect(
+      listed.filter((file) => file.startsWith(join(...path.split("/")))),
+    ).toEqual([]);
+  });
+
+  it("CLI prints one sorted untracked line per file and --json carries untrackedFiles", () => {
+    const repo = makeRepo();
+    registerHome(defaults(), [repo]);
+    writeAt(repo, ".opencode/agents/reviewer.md");
+    writeAt(repo, ".claude/agents/advisor-xhigh.md");
+    const paths = [
+      join(".claude", "agents", "advisor-xhigh.md"),
+      join(".opencode", "agents", "reviewer.md"),
+    ];
+    const human = runCli();
+    expect(human.stdout).toContain(
+      [
+        `clean  ${repo}`,
+        ...paths.map(
+          (path) => `  untracked: ${path} (kit path not in the manifest)`,
+        ),
+      ].join("\n"),
+    );
+    const json = runCli("--json");
+    expect(JSON.parse(json.stdout).targets[0].untrackedFiles).toEqual(paths);
+    expect(human.status).toBe(0);
+    expect(json.status).toBe(0);
   });
 });
