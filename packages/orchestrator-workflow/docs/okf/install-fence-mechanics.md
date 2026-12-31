@@ -114,7 +114,7 @@ of this one). The fixed comment also states explicitly what is NOT skipped
 by this check: a *resolved* model with no effort line (a low/medium tier on
 a Claude-family model, or any Ollama model, or a resolved id with no
 provider prefix, R3-L4) still renders normally with just its `model:` line. The matching CLI-input-resolution half of that fix (`cli-inputs.ts:528#"// and need no live catalog lookup, so they are unaffected)."`)
-warns once per unresolved model class on stderr instead of staying silent;
+warns once per unresolved model class on stderr instead of staying silent (after a successful lookup; a failed one gives one combined warning);
 fix-round-2 (review finding R2-M3) also corrected the warning's own wording,
 which had claimed "model: will be omitted" when the real, fix-round-1
 effect was always "no variant file is rendered for this class at all", and
