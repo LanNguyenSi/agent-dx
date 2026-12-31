@@ -1,5 +1,6 @@
 # Bundle log
 
+- 2026-12-31T13:59:24Z, Re-stamped for the 0.70.0 release: version pins and changelog headings only, no statement changed.
 - 2026-12-31T13:16:46Z, Re-stamped after the opencode lookup change (cause of a failure, time limit variable); the statements were checked in the review.
 - 2026-12-31T12:21:37Z, Re-stamped after the doctor change (untracked kit paths, effort variable); the statements were checked in the review.
 - 2026-12-31T11:30:58Z, Re-verified the docs whose sources changed with the bounded reads

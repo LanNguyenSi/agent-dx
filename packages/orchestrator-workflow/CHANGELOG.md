@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-31
+
 ### Added
 
 - `doctor` shows two states it did not report. Each target now names the files at a kit path that its manifest does not list, as `untracked: <path> (kit path not in the manifest)`, sorted (`untrackedFiles` in JSON): the role files of all roles and tiers of the three harnesses, every file below the kit's skill directories, and the shipped template names, so a user's own file under one of these names is named too. Nothing is read for this and nothing behind a symbolic link is listed. When `CLAUDE_CODE_EFFORT_LEVEL` is set to a non-empty value in the environment of `doctor` and an inspected target uses the `claude` harness, an `env:` line (`envWarnings` in JSON) says that it overrides every pinned effort; only the shell of `doctor` is seen. Neither changes a status or the exit code.
