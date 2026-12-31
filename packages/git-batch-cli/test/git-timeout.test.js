@@ -1168,7 +1168,7 @@ test("fetch ends at the output bound while a pipe holder outside the group still
   const holderPid = await waitForPid(stand.holderPidFile);
   try {
     assert.ok(
-      await until(() => finished, 30000),
+      await until(() => finished, 25000),
       "git-batch must end long before the default time limit"
     );
     const result = await done;

@@ -1933,22 +1933,28 @@ for (const [label, apply] of OPERATOR_CERTIFICATE_SETTINGS) {
   });
 }
 
-// A partial, sparse clone whose config includes a tracked file, and an
-// upstream commit that turns that file into certificate settings and sends
-// the origin to a server nothing trusts. A fetch started after the merge has
-// written the file reads them.
-async function withPartialClone(fn) {
+// A partial clone and an upstream commit that turns a tracked file into
+// certificate settings and sends the origin to a server nothing trusts. With
+// `include` the repository's config includes that file. A .gitattributes is
+// missing from the object store, so git fetches it while it writes the other
+// files, after the included one: with a sparse checkout that leaves it out,
+// the commit changes it; without one, the commit leaves it alone and the
+// worktree was filled by something other than git.
+async function withPartialClone({ sparse, include = true }, fn) {
   const base = tmp("git-batch-partial-");
   const originPath = path.join(base, "origin.git");
   const seedPath = path.join(base, "seed");
   const workspace = path.join(base, "workspace");
   const repoPath = path.join(workspace, "victim");
   const originUrl = pathToFileURL(originPath).href;
-  const commit = (files, message) => {
+  const write = (dir, files) => {
     for (const [name, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(seedPath, name)), { recursive: true });
-      fs.writeFileSync(path.join(seedPath, name), content, "utf8");
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), content, "utf8");
     }
+  };
+  const commit = (files, message) => {
+    write(seedPath, files);
     git(seedPath, ["add", "-A"]);
     git(seedPath, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", message]);
     git(seedPath, ["push", "origin", "HEAD:main"]);
@@ -1968,18 +1974,30 @@ async function withPartialClone(fn) {
     git(originPath, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
     git(originPath, ["symbolic-ref", "HEAD", "refs/heads/main"]);
     git(base, ["clone", originPath, seedPath]);
-    // big/ stays outside the sparse checkout: only a summary would need it
-    commit({ "cfg/tls.conf": "# nothing yet\n", "big/data.txt": "one\n" }, "one");
+    const files = {
+      "cfg/tls.conf": "# nothing yet\n",
+      "sub/.gitattributes": "*.txt text\n",
+      "sub/data.txt": "one\n"
+    };
+    commit(files, "one");
     fs.mkdirSync(workspace);
     git(workspace, ["clone", "--filter=blob:none", "--no-checkout", originUrl, repoPath]);
-    git(repoPath, ["sparse-checkout", "set", "cfg"]);
-    git(repoPath, ["checkout", "main"]);
-    git(repoPath, ["config", "include.path", "../cfg/tls.conf"]);
+    if (sparse) {
+      git(repoPath, ["sparse-checkout", "set", "--no-cone", "/cfg/", "/sub/", "!/sub/.gitattributes"]);
+      git(repoPath, ["checkout", "main"]);
+    } else {
+      write(repoPath, files);
+      git(repoPath, ["reset", "-q"]);
+    }
+    if (include) {
+      git(repoPath, ["config", "include.path", "../cfg/tls.conf"]);
+    }
     const untrusted = `https://127.0.0.1:${server.address().port}/other.git`;
     const head = commit(
       {
         "cfg/tls.conf": `[http]\n\tsslVerify = false\n[url "${untrusted}"]\n\tinsteadOf = ${originUrl}\n`,
-        "big/data.txt": "two\n"
+        "sub/data.txt": "two\n",
+        ...(sparse ? { "sub/.gitattributes": "*.txt text eol=lf\n" } : {})
       },
       "two"
     );
@@ -1998,19 +2016,286 @@ async function withPartialClone(fn) {
   }
 }
 
-test("the sync merge of a partial clone starts no fetch under a certificate setting the merge brought in", async () => {
-  await withPartialClone(async ({ repoPath, env, requests }) => {
-    await gitControl(repoPath, ["fetch", "--quiet"], env);
-    await assert.rejects(() => gitControl(repoPath, ["merge", "--ff-only", "origin/main"], env));
-    assert.ok(requests.length > 0, "control: the summary of a plain merge fetches under the new setting");
+function partialCloneRefusal(repoPath, reason) {
+  const [found, wayOut] = {
+    include: [
+      "its own config includes a file",
+      'remove the include, or move it to your global git config, for one folder with includeIf "gitdir:<folder>/"'
+    ],
+    link: ["its config or config.worktree is a symbolic link", "replace the link with a regular file"]
+  }[reason];
+  return (
+    `${path.basename(repoPath)}: refusing to run git, its config has partial clone settings and ${found}, ` +
+    `so a fetch git starts during a checkout or merge could apply settings that arrived with the new commit; ${wayOut}`
+  );
+}
+
+// The sync call that writes the upstream commit's files, and how the clone is
+// left so that sync makes it.
+const SYNC_WRITERS = [
+  ["merge", () => {}],
+  [
+    "checkout",
+    (repoPath) => {
+      git(repoPath, ["checkout", "-b", "feature"]);
+      git(repoPath, ["branch", "-D", "main"]);
+    }
+  ]
+];
+
+for (const [shape, sparse] of [["with a sparse checkout", true], ["without a sparse checkout", false]]) {
+  for (const [writer, prepare] of SYNC_WRITERS) {
+    test(`sync starts no ${writer} of a partial clone whose config includes a file, ${shape}`, async () => {
+      await withPartialClone({ sparse }, async ({ repoPath, env, requests }) => {
+        prepare(repoPath);
+        await gitControl(repoPath, ["fetch", "--quiet"], env);
+        const args =
+          writer === "merge"
+            ? ["merge", "--no-stat", "--ff-only", "origin/main"]
+            : ["checkout", "-b", "main", "origin/main"];
+        await assert.rejects(() => gitControl(repoPath, args, env));
+        assert.ok(requests.length > 0, "control: plain git fetches under the setting the commit brought in");
+      });
+      await withPartialClone({ sparse }, async ({ workspace, repoPath, env, requests }) => {
+        prepare(repoPath);
+        const before = git(repoPath, ["rev-parse", "HEAD"]).trim();
+        const sync = await run(["sync", workspace, "--json"], env);
+        assert.equal(sync.code, 1, sync.out);
+        const [row] = jsonRun(sync.out).results;
+        assert.equal(row.outcome, "error");
+        assert.equal(row.error, partialCloneRefusal(repoPath, "include"));
+        assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), before);
+        for (const argv of [["fetch"], ["status"], ["status", "--fetch"], ["dirty"], ["branches"]]) {
+          const other = await run([argv[0], workspace, ...argv.slice(1), "--json"], env);
+          assert.equal(other.code, 0, other.out);
+          assert.ok(!other.out.includes('"error"'), other.out);
+        }
+        assert.deepEqual(requests, []);
+      });
+    });
+  }
+
+  test(`sync merges a partial clone whose config includes no file as before, ${shape}`, async () => {
+    await withPartialClone({ sparse, include: false }, async ({ workspace, repoPath, head, env, requests }) => {
+      const sync = await run(["sync", workspace, "--json"], env);
+      assert.equal(sync.code, 0, sync.out);
+      assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), head);
+      assert.deepEqual(requests, []);
+    });
   });
-  await withPartialClone(async ({ workspace, repoPath, head, env, requests }) => {
-    const sync = await run(["sync", workspace, "--json"], env);
-    assert.equal(sync.code, 0, sync.out);
-    assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), head);
-    assert.deepEqual(requests, []);
-  });
+}
+
+test("sync merges a full clone whose config includes a tracked file as before", async () => {
+  const root = tmp("git-batch-fullinclude-");
+  const repo = setupClonedRepo(root, "full");
+  git(repo.repoPath, ["config", "include.path", "../README.md.conf"]);
+  const head = advanceRemote(repo);
+  const sync = await run(["sync", root, "--only", "full", "--json"]);
+  assert.equal(sync.code, 0, sync.out);
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
 });
+
+test("sync reports a partial clone with a linked config even with nothing to merge", async () => {
+  const root = tmp("git-batch-linkedconfig-");
+  const repo = setupClonedRepo(root, "linked");
+  git(repo.repoPath, ["config", "remote.origin.promisor", "true"]);
+  linkFile(path.join(repo.repoPath, ".git", "config"));
+  const sync = await run(["sync", root, "--only", "linked", "--json"]);
+  assert.equal(sync.code, 1, sync.out);
+  const [row] = jsonRun(sync.out).results;
+  assert.equal(row.error, partialCloneRefusal(repo.repoPath, "link"));
+});
+
+// Moves a file aside and leaves a symbolic link to it in its place.
+function linkFile(file) {
+  if (!fs.existsSync(file)) {
+    fs.writeFileSync(file, "", "utf8");
+  }
+  fs.renameSync(file, `${file}.real`);
+  fs.symlinkSync(`${file}.real`, file);
+}
+
+// A linked worktree of the clone, on a branch of its own.
+function addWorktree(repoPath) {
+  const worktree = `${repoPath}-worktree`;
+  git(repoPath, ["worktree", "add", "-b", "other", worktree]);
+  return worktree;
+}
+
+const PARTIAL = ["remote.origin.promisor", "true"];
+const INCLUDE = ["include.path", "extra.conf"];
+
+// [label, arrange (returns the worktree to run in, the clone without one),
+// what merge and checkout answer: a partialCloneRefusal reason, "certificate",
+// or null where they run]
+const PARTIAL_CLONE_CONFIGS = [
+  ["remote.<name>.promisor and include.path", ({ set }) => [PARTIAL, INCLUDE].forEach(set), "include"],
+  [
+    "extensions.partialclone and include.path",
+    ({ set }) => [["extensions.partialclone", "origin"], INCLUDE].forEach(set),
+    "include"
+  ],
+  [
+    "remote.<name>.partialclonefilter and include.path",
+    ({ set }) => [["remote.origin.partialclonefilter", "blob:none"], INCLUDE].forEach(set),
+    "include"
+  ],
+  [
+    "remote.<name>.promisor=false and include.path",
+    ({ set }) => [["remote.origin.promisor", "false"], INCLUDE].forEach(set),
+    "include"
+  ],
+  [
+    "an includeIf whose condition does not hold, with credentials in its key",
+    ({ set }) =>
+      [PARTIAL, ["includeIf.hasconfig:remote.*.url:https://user:s3cret@host.example.invalid/**.path", "extra.conf"]].forEach(set),
+    "include"
+  ],
+  [
+    "an include in the worktree config",
+    ({ set, repoPath }) => {
+      [PARTIAL, ["extensions.worktreeConfig", "true"]].forEach(set);
+      git(repoPath, ["config", "--worktree", ...INCLUDE]);
+    },
+    "include"
+  ],
+  [
+    "partial clone settings in the global config, the include in the repository's",
+    ({ set, globalFile }) => {
+      git(path.dirname(globalFile), ["config", "--file", globalFile, ...PARTIAL]);
+      set(INCLUDE);
+    },
+    "include"
+  ],
+  [
+    "a symbolic-link config",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      linkFile(path.join(repoPath, ".git", "config"));
+    },
+    "link"
+  ],
+  [
+    "a symbolic-link config.worktree",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      linkFile(path.join(repoPath, ".git", "config.worktree"));
+    },
+    "link"
+  ],
+  [
+    "a linked worktree whose common config is a symbolic link",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      const worktree = addWorktree(repoPath);
+      linkFile(path.join(repoPath, ".git", "config"));
+      return worktree;
+    },
+    "link"
+  ],
+  [
+    "a linked worktree whose own config.worktree is a symbolic link",
+    ({ set, repoPath }) => {
+      set(PARTIAL);
+      const worktree = addWorktree(repoPath);
+      linkFile(path.join(repoPath, ".git", "worktrees", path.basename(worktree), "config.worktree"));
+      return worktree;
+    },
+    "link"
+  ],
+  [
+    "an include in the global config",
+    ({ set, globalFile }) => {
+      set(PARTIAL);
+      git(path.dirname(globalFile), ["config", "--file", globalFile, ...INCLUDE]);
+    },
+    null
+  ],
+  [
+    "an includeIf in the system config",
+    ({ set, systemFile }) => {
+      set(PARTIAL);
+      git(path.dirname(systemFile), ["config", "--file", systemFile, "includeIf.gitdir:/nowhere/.path", "extra.conf"]);
+    },
+    null
+  ],
+  ["an include without partial clone settings", ({ set }) => set(INCLUDE), null],
+  [
+    "keys that only resemble partial clone settings and includes",
+    ({ set }) =>
+      [
+        ["branch.main.promisor", "true"],
+        ["remote.origin.promisorpath", "x"],
+        INCLUDE
+      ].forEach(set),
+    null
+  ],
+  [
+    "partial clone settings and an include key that is no include",
+    ({ set }) => [PARTIAL, ["include.paths", "extra.conf"], ["core.path", "x"]].forEach(set),
+    null
+  ],
+  ["a symbolic-link config without partial clone settings", ({ repoPath }) => linkFile(path.join(repoPath, ".git", "config")), null],
+  ["partial clone settings and regular config files", ({ set }) => set(PARTIAL), null],
+  [
+    "a certificate setting as well, which is refused first",
+    ({ set }) => [PARTIAL, INCLUDE, ["http.sslVerify", "false"]].forEach(set),
+    "certificate"
+  ]
+];
+
+for (const [label, arrange, answer] of PARTIAL_CLONE_CONFIGS) {
+  const outcome = answer ? "refuses" : "runs";
+  test(`partial clone config, both runners, ${outcome} merge and checkout: ${label}`, async () => {
+    const root = tmp("git-batch-partialconfig-");
+    const { repoPath } = setupClonedRepo(root, "clone");
+    const globalFile = path.join(root, "global.conf");
+    const systemFile = path.join(root, "system.conf");
+    fs.writeFileSync(globalFile, "", "utf8");
+    fs.writeFileSync(systemFile, "", "utf8");
+    const names = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"];
+    const saved = names.map((name) => process.env[name]);
+    process.env.GIT_CONFIG_GLOBAL = globalFile;
+    process.env.GIT_CONFIG_SYSTEM = systemFile;
+    delete process.env.GIT_CONFIG_NOSYSTEM;
+    try {
+      const set = (pair) => git(repoPath, ["config", ...pair]);
+      const dir = arrange({ repoPath, set, globalFile, systemFile }) || repoPath;
+      const branch = dir === repoPath ? "main" : "other";
+      for (const args of [
+        ["merge", "--ff-only", "refs/remotes/origin/main"],
+        ["checkout", "--end-of-options", branch]
+      ]) {
+        if (answer) {
+          const expected = {
+            message:
+              answer === "certificate"
+                ? certificateRefusal(dir, "sslverify")
+                : partialCloneRefusal(dir, answer)
+          };
+          assert.throws(() => runGit(dir, args, { allowFailure: true }), expected);
+          await assert.rejects(runGitAsync(dir, args, { allowFailure: true }), expected);
+        } else {
+          runGit(dir, args);
+          assert.equal((await runGitAsync(dir, args)).code, 0);
+        }
+      }
+      // the calls that write no worktree file stay usable
+      runGit(dir, ["status", "--short"]);
+      if (answer !== "certificate") {
+        assert.equal((await runGitAsync(dir, ["fetch", "--quiet"])).code, 0);
+      }
+    } finally {
+      names.forEach((name, index) => {
+        if (saved[index] === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = saved[index];
+        }
+      });
+    }
+  });
+}
 
 // A commit signed with a stand-in signer, so a merge that verifies signatures
 // starts gpg.program. `demand` is how the repository asks for verification.
