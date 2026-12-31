@@ -419,7 +419,11 @@ describe("resolveInitInputs: opencode branch", () => {
     const pinned = () =>
       fakeManifest({
         harnesses: ["opencode"],
-        routing: { opencode: { implementer: { medium: { ...leaf } } } },
+        routing: {
+          opencode: {
+            implementer: { medium: { ...leaf }, high: { ...leaf } },
+          },
+        },
       });
     const inherited = fakeManifest({
       harnesses: ["opencode"],
@@ -431,15 +435,19 @@ describe("resolveInitInputs: opencode branch", () => {
       previous: Manifest;
       opts: Record<string, unknown>;
       implementer: string | undefined;
+      /** Expected `implementer` leaves of the high tier and of Claude Code. */
+      high?: string;
+      claude?: string;
       maps: [unknown, unknown];
       says: string[];
       omits?: string;
     }[] = [
       {
-        name: "--opencode-provider keeps the pinned leaf",
+        name: "--opencode-provider keeps the pinned leaves",
         previous: pinned(),
-        opts: { opencodeProvider: "q" },
+        opts: { opencodeProvider: "q", tiers: true },
         implementer: leaf.model,
+        high: leaf.model,
         maps: [undefined, undefined],
         says: [
           `session model is inherited: ${others}.`,
@@ -455,6 +463,23 @@ describe("resolveInitInputs: opencode branch", () => {
         maps: [undefined, undefined],
         says: ["The recorded opencode model of implementer is kept;"],
         omits: "--opencode-provider was not applied",
+      },
+      {
+        name: "an alias override still reaches Claude Code",
+        previous: fakeManifest({
+          harnesses: ["claude", "opencode"],
+          routing: {
+            claude: {
+              implementer: { medium: { model: "sonnet", effort: "medium" } },
+            },
+            opencode: { implementer: { medium: { ...leaf } } },
+          },
+        }),
+        opts: { harness: "claude,opencode", models: "implementer=opus" },
+        implementer: leaf.model,
+        claude: "opus",
+        maps: [undefined, undefined],
+        says: ["The recorded opencode model of implementer is kept;"],
       },
       {
         name: "a fully qualified override still applies",
@@ -522,6 +547,16 @@ describe("resolveInitInputs: opencode branch", () => {
         result.routing.opencode?.implementer?.medium?.model,
         row.name,
       ).toBe(row.implementer);
+      if (row.high)
+        expect(
+          result.routing.opencode?.implementer?.high?.model,
+          row.name,
+        ).toBe(row.high);
+      if (row.claude)
+        expect(
+          result.routing.claude?.implementer?.medium?.model,
+          row.name,
+        ).toBe(row.claude);
       expect(
         [result.opencodeModels, result.opencodeClassModels],
         row.name,
