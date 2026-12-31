@@ -10,6 +10,7 @@ import { isScannedFile } from "../engine.js";
 import type { CheckSummary, Severity, Violation } from "../types.js";
 import { isInside, leadsOutside, realPath } from "../util/path-containment.js";
 import { resolvePatternAnchor } from "../util/pattern-anchor.js";
+import { sanitizeForLine } from "../util/terminal.js";
 
 export type Threshold = Severity;
 
@@ -21,12 +22,44 @@ const COMMAND: Record<Severity, string> = {
   info: "notice",
 };
 
-/** Escape the message part of a workflow command (`::cmd ...::<data>`). */
-export function escapeData(value: string): string {
-  return value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+// C0 controls except tab (0x09), LF (0x0a) and CR (0x0d), DEL, every C1
+// control (0x80-0x9f) and the Unicode line and paragraph separators. LF and
+// CR keep their own encoding below (a CR that read `\x0d` here would never
+// reach it as `%0D`); a tab cannot open a workflow command. Built from a
+// string so the separators stay escaped in the source.
+const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]/g;
+
+/** A control character as a visible escape: `\xNN`, or `\uNNNN` above 0x7f. */
+function visibleEscape(ch: string): string {
+  const code = ch.charCodeAt(0);
+  return code < 0x80
+    ? `\\x${code.toString(16).padStart(2, "0")}`
+    : `\\u${code.toString(16).padStart(4, "0")}`;
 }
 
-/** Escape a workflow command property value. */
+/**
+ * Escape the message part of a workflow command (`::cmd ...::<data>`).
+ * Repository-controlled text (a file name, a match message, a warning, a
+ * notice, an error text) reaches the job log only through here, so a control
+ * character first becomes a visible escape and cannot put a control character
+ * into the log; only then do `%`, CR and LF get GitHub's own encoding
+ * (`%25`, `%0D`, `%0A`). The escapes add no `%`, `:` or `,`, so the order of
+ * the passes cannot corrupt them.
+ */
+export function escapeData(value: string): string {
+  return value
+    .replace(CONTROL_CHARS, visibleEscape)
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+}
+
+/**
+ * Escape a workflow command property value: `escapeData` first (visible
+ * escapes, then `%`, CR, LF), then `:` and `,`. A name with accented letters,
+ * CJK characters or emoji is returned unchanged: only the characters listed
+ * by the two passes are touched.
+ */
 export function escapeProperty(value: string): string {
   return escapeData(value).replace(/:/g, "%3A").replace(/,/g, "%2C");
 }
@@ -529,7 +562,12 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
       selection.outsidePath.length > 0
         ? `: ${selection.outsidePath.length} changed file(s) would be scanned but lie outside path "${repoRelativeScanPath(scanPath, root)}"`
         : "";
-    deps.write(`slop-detector: no changed files to scan${escapeData(why)}\n`);
+    // Not annotation data: `%0D` and `%0A` would read as text here, so this
+    // plain line gets the report's own one-line sanitizer instead, which also
+    // breaks up `##[` and a line-opening `::` the `path` input carries.
+    deps.write(
+      `slop-detector: no changed files to scan${sanitizeForLine(why)}\n`,
+    );
     return 0;
   }
 
@@ -575,8 +613,11 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
   );
   // The same tally the CLI text and the `slop_check` tool print, as one plain
   // log line (not one annotation per path); it never changes the exit code.
+  // Sanitized like the line above: the reason of an entry is the producer's
+  // text, and a plain line carries no `%` encoding to hide it in.
   const notScannedLine = describeNotScanned(summary);
-  if (notScannedLine !== undefined) deps.write(notScannedLine + "\n");
+  if (notScannedLine !== undefined)
+    deps.write(sanitizeForLine(notScannedLine) + "\n");
   if (overBoundSummary !== null) {
     return fail(
       `slop-detector run failed: ${(overBoundSummary.overBound ?? []).join("; ")}`,
