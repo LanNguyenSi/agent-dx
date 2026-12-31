@@ -192,6 +192,7 @@ Modules under `src/`:
 - `footnotes.ts`: `scanFootnotes`, the `[^id]` reference and definition scanner shared by `footnotes-resolve` and `citations-resolve`.
 - `bounded-read.ts`: `readFileBounded` and the 16 MiB `MAX_FILE_BYTES`, the one reader of every repository-controlled file.
 - `links.ts`: `extractMarkdownLinks`, shared by `links-resolve` and `no-absolute-links`.
+- `linear-scan.ts`: the scan helpers that keep matching on long hostile text proportional to its length, used by `links.ts`, `citations-resolve`, `prose-line-references` and `reserved-files-structure`.
 - `companions.ts`: `--companion` parsing (`parseCompanions`).
 - `docs-for.ts`: `runDocsFor` and its text and JSON output.
 - `citation-drift.ts`: the diff-hunk line mapping and the per-citation verdicts behind `check --base` (rule `rules/citation-drift.ts`) and `repoint`; `repoint.ts`: `runRepoint` and its text and JSON output; `restamp.ts`: `runRestamp` (the stale set is `sources-fresh`'s own verdict) and its text and JSON output; `log-entry.ts`: `addLogEntry`, the `log.md` entry placement.

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The workflow template `templates/okf-staleness.yml` installs okf-kit with
+  `--ignore-scripts`, so no install script of a dependency runs in the job. A
+  copy made earlier keeps the old install line; copy the template again.
+
+### Fixed
+
+- Documentation: a fresh v0.2 or v0.3 scaffold exits 0 without `--strict` only
+  when `check` has no repository root or once the placeholder paths are
+  replaced; such a scaffold differs from v0.1 in a third way, the extra
+  guidance bullet; the placeholder errors come from the four docs that carry a
+  placeholder, not from every template doc. The README lists `linear-scan.ts`
+  among the modules.
+
 ## [0.32.1] - 2026-12-30
 
 ### Security
