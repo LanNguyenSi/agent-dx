@@ -124,7 +124,7 @@ JSON object, or carries another `kit` value or none) is never overwritten: `init
 `apply` end with exit 1 before changing anything, `--force` included; restore
 it from git, or move it aside and run again, which loses the recorded pin,
 routing and file list. An install by the installer is reversible:
-`npx orchestrator-workflow@0.69.0 uninstall` removes exactly
+`npx orchestrator-workflow@0.70.0 uninstall` removes exactly
 this write surface again, keeping run history under `.ai/runs/` and any
 locally edited files. A hand install (step 4 below) cannot be removed that
 way; step 4 lists what to delete. Network access is limited to the npm registry (for
@@ -171,7 +171,7 @@ steps in the repository you were asked to install into.
 3. Run the non-interactive installer with the reviewed configuration:
 
    ```bash
-   npx orchestrator-workflow@0.69.0 init --yes \
+   npx orchestrator-workflow@0.70.0 init --yes \
      --harness <claude,codex,opencode> \
      --profile <minimal|full> \
      [--models "explorer=<model>,task-slicer=<model>,implementer=<model>,reviewer=<model>,advisor=<model>"] [--codex-models <codex-model-aliases.json>] \

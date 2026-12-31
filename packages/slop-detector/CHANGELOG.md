@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-31
+
 ### Security
 
 - **A file name, a match message, a warning, a notice or an error text can no longer put a control character into the job log.** The composite action wrote the data and the properties of its `::error`, `::warning` and `::notice` annotations with only GitHub's `%`, CR and LF encoding, so ESC, another C0 control, DEL, a C1 control or U+2028 in text it had read from the repository wrote a control character straight into the log of the job. Those characters now read as visible `\xNN` or `\uNNNN` escapes first, and only then do `%`, CR and LF become `%25`, `%0D` and `%0A` (a property then encodes `:` and `,` as `%3A` and `%2C`); a tab stays a tab, and an annotation for a file with accented letters, CJK characters or emoji in its name still carries exactly that name. The two plain log lines the action writes (`no changed files to scan` and the not-scanned tally) carry no `%` encoding to hide in, so they take the escaping of the text report: control characters as visible escapes, a newline as `\n`, `##[` as `#\x23[`, and a `::` that would open a log line as `:\x3a:`. See `README.md` ("GitHub Action") and `docs/integration.md` ("CI usage", "CLI reference").
