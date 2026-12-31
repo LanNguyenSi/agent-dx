@@ -104,6 +104,48 @@ describe("escaping", () => {
   it("escapeProperty also handles colon and comma", () => {
     expect(escapeProperty("a:b,c%\n")).toBe("a%3Ab%2Cc%25%0A");
   });
+
+  // Control characters as code points, never as raw bytes in this source.
+  // Tab is escaped by no pass (it cannot open a workflow command) and CR and
+  // LF only by the `%0D` / `%0A` one, so a CR that read `\x0d` here would
+  // never be seen as `%0D` by the runner.
+  it.each<[string, string, string, string]>([
+    ["ESC", "\x1b[2J", "\\x1b[2J", "\\x1b[2J"],
+    [
+      "NUL and the other low C0",
+      "\x00\x07\x08",
+      "\\x00\\x07\\x08",
+      "\\x00\\x07\\x08",
+    ],
+    ["VT and FF", "\x0b\x0c", "\\x0b\\x0c", "\\x0b\\x0c"],
+    ["the upper C0 range", "\x0e\x1f", "\\x0e\\x1f", "\\x0e\\x1f"],
+    ["DEL", "a\x7fb", "a\\x7fb", "a\\x7fb"],
+    [
+      "C1 controls",
+      "\x80\x85\x9f",
+      "\\u0080\\u0085\\u009f",
+      "\\u0080\\u0085\\u009f",
+    ],
+    [
+      "the Unicode separators",
+      "a\u2028b\u2029c",
+      "a\\u2028b\\u2029c",
+      "a\\u2028b\\u2029c",
+    ],
+    ["tab stays a tab", "a\tb", "a\tb", "a\tb"],
+    [
+      "the escapes come before the percent and line encoding",
+      "a\x1b%b\rc\nd:e,f",
+      "a\\x1b%25b%0Dc%0Ad:e,f",
+      "a\\x1b%25b%0Dc%0Ad%3Ae%2Cf",
+    ],
+  ])(
+    "escapeData and escapeProperty show %s as a visible escape",
+    (_l, value, data, prop) => {
+      expect(escapeData(value)).toBe(data);
+      expect(escapeProperty(value)).toBe(prop);
+    },
+  );
 });
 
 describe("exceedsThreshold", () => {
@@ -1014,6 +1056,177 @@ describe("runAction changed-files-only", () => {
   });
 });
 
+// Repository-controlled text reaches the job log through escapeData and
+// escapeProperty (the annotations) or through the one-line sanitizer (the two
+// plain lines). Every row drives one kind of output line through `runAction`
+// with a text that carries control characters built from their code points;
+// after that, the whole output must hold no control character of that set at
+// all, and (for a plain line) no `::error` the action did not write.
+describe("runAction output with control characters", () => {
+  const summaryJson = (extra: object) =>
+    JSON.stringify({ ...JSON.parse(cleanJson), ...extra });
+
+  const written = (h: Harness, env: Record<string, string>) => {
+    runAction(env, h.deps);
+    return h.out.join("");
+  };
+
+  // What escapeData and escapeProperty must never let through: tab and the
+  // CR and LF that get GitHub's own `%0D` / `%0A` encoding are the only C0
+  // controls an output line may still carry.
+  const RAW_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]/;
+
+  it.each<[string, () => string, string, string?]>([
+    [
+      "a violation annotation's file name and message",
+      () =>
+        written(
+          harness({
+            cli: {
+              status: 1,
+              stdout: summaryJson({
+                blockCount: 1,
+                violations: [
+                  violation("block", {
+                    path: "dir/a\x1bb.md",
+                    message: "m\x07\x7f\u0085\u2028e",
+                  }),
+                ],
+              }),
+            },
+          }),
+          { GITHUB_WORKSPACE: "/w/repo" },
+        ),
+      "::error file=dir/a\\x1bb.md,line=3,col=5,endLine=3,endColumn=9,title=agent-tics/some-rule::m\\x07\\x7f\\u0085\\u2028e",
+    ],
+    [
+      "a warning",
+      () =>
+        written(
+          harness({
+            cli: { stdout: summaryJson({ warnings: ["w\x1bx\u0085"] }) },
+          }),
+          { GITHUB_WORKSPACE: "/w/repo" },
+        ),
+      "::warning title=slop-detector::w\\x1bx\\u0085\n",
+    ],
+    [
+      "the skip annotation of a changed symbolic link",
+      () => {
+        const h = harness({
+          event: prEvent(SHA_A, SHA_B),
+          git: { stdout: "l\x07nk\0" },
+          cli: { stdout: cleanJson },
+        });
+        h.deps.classify = () => "symlink";
+        return written(h, prEnv);
+      },
+      "::warning file=l\\x07nk,title=slop-detector::l\\x07nk: symbolic link, not followed",
+    ],
+    [
+      "the notice for changed files outside `path`",
+      () => {
+        const h = harness({
+          event: prEvent(SHA_A, SHA_B),
+          git: { stdout: "n\x7f.md\0" },
+          cli: { stdout: cleanJson },
+        });
+        return written(h, { ...prEnv, INPUT_PATH: "docs" });
+      },
+      '::notice title=slop-detector::changed-files-only: 1 changed file(s) outside path "docs" and not scanned: n\\x7f.md',
+    ],
+    [
+      "an error text",
+      () =>
+        written(harness({}), {
+          GITHUB_WORKSPACE: "/w/repo",
+          INPUT_SEVERITY_THRESHOLD: "blo\u0085ck",
+        }),
+      '::error title=slop-detector::invalid severity-threshold "blo\\u0085ck": expected one of block, warn, info',
+    ],
+    [
+      "the no-changed-files line",
+      () => {
+        const h = harness({
+          event: prEvent(SHA_A, SHA_B),
+          git: { stdout: "a.md\0" },
+          cli: { stdout: cleanJson },
+        });
+        return written(h, {
+          ...prEnv,
+          INPUT_PATH: "docs\x07##[g]\n::error::boom",
+        });
+      },
+      'slop-detector: no changed files to scan: 1 changed file(s) would be scanned but lie outside path "docs\\x07#\\x23[g]\\n:\\x3a:error::boom"',
+      "::error",
+    ],
+    [
+      "the not-scanned tally",
+      () =>
+        written(
+          harness({
+            cli: {
+              stdout: summaryJson({
+                notScanned: [
+                  { path: "x.md", reason: "##[o]\x07\n::error::evil" },
+                ],
+              }),
+            },
+          }),
+          { GITHUB_WORKSPACE: "/w/repo" },
+        ),
+      "slop-detector: 1 path(s) not scanned (#\\x23[o]\\x07\\n:\\x3a:error::evil 1)",
+      "::error",
+    ],
+  ])(
+    "shows the controls in %s as visible escapes",
+    (_label, build, shown, forbidden) => {
+      const out = build();
+      expect(out).toContain(shown);
+      expect(out).not.toMatch(RAW_CONTROL);
+      if (forbidden !== undefined) {
+        // The plain lines only: an annotation encodes a line break as `%0A`,
+        // and the `::` that then reads as a command is pinned as it is.
+        const plain = out.split("\n").filter((l) => !l.startsWith("::"));
+        expect(plain.join("\n")).not.toContain(forbidden);
+      }
+    },
+  );
+
+  // Escaping must not touch anything else: the name an annotation carries is
+  // the name on disk, accents, non-Latin letters and emoji included.
+  it.each(["café.md", "文件.md", "🎉 party.md"])(
+    "carries a file name such as %s exactly",
+    (name) => {
+      const skipped = (() => {
+        const h = harness({
+          event: prEvent(SHA_A, SHA_B),
+          git: { stdout: `${name}\0` },
+          cli: { stdout: cleanJson },
+        });
+        h.deps.classify = () => "symlink";
+        return written(h, prEnv);
+      })();
+      expect(skipped).toContain(
+        `::warning file=${name},title=slop-detector::${name}: symbolic link, not followed`,
+      );
+      const found = (() => {
+        const h = harness({
+          cli: {
+            status: 1,
+            stdout: summaryJson({
+              blockCount: 1,
+              violations: [violation("block", { path: name })],
+            }),
+          },
+        });
+        return written(h, { GITHUB_WORKSPACE: "/w/repo" });
+      })();
+      expect(found).toContain(`::error file=${name},line=3,`);
+    },
+  );
+});
+
 // The action step runs the built entrypoint (`node dist/action/run.js`, see
 // action/action.yml), and only the built tree resolves the CLI it spawns
 // (`dist/cli.js`), so these tests run that built file as a subprocess and
@@ -1056,6 +1269,17 @@ describe("action entrypoint subprocess", () => {
     expect(r.stdout).toMatch(
       /^::error title=slop-detector::invalid severity-threshold/m,
     );
+  });
+
+  // The same, through the process the action step really runs: neither of its
+  // streams may carry the control character the input holds.
+  it("shows a control character in an input as a visible escape", () => {
+    const r = runEntry({ INPUT_SEVERITY_THRESHOLD: "blo\x1bck" });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toContain('invalid severity-threshold "blo\\x1bck"');
+    for (const stream of [r.stdout, r.stderr]) {
+      expect(stream).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/);
+    }
   });
 
   it("exits 2 with an ::error naming the unknown pack and the known ones", () => {
