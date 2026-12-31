@@ -86,28 +86,29 @@ function readToEnd(fd: number, name: string): Buffer {
 }
 
 /**
- * The one way the kit reads a file it does not own: opened without blocking,
- * so a named pipe cannot hang the command, checked to be a regular file on the
- * open descriptor, and read up to {@link MAX_READ_BYTES}. `source` is a path,
- * or `0` for stdin.
+ * Reads a file the kit does not own: opened without blocking, so a named pipe
+ * cannot hang the command, checked to be a regular file on the open
+ * descriptor, and read up to {@link MAX_READ_BYTES}. With `allowStream` the
+ * open waits for the writer of a pipe and any kind of file is read. `source`
+ * is a path, or `0` for stdin.
  */
 export function readBytesBounded(
   source: string | 0,
   options: BoundedReadOptions = {},
 ): Buffer {
   if (source === 0) return readToEnd(0, "stdin");
-  let fd = openSync(
+  // Exactly one open: it lets a waiting writer of a pipe go on, and that writer
+  // may be done and gone before a second open. Not without blocking for a pipe
+  // the operator named: with no writer yet, its first read looks like the end.
+  const fd = openSync(
     source,
-    constants.O_RDONLY | NONBLOCK | (options.noFollow ? NOFOLLOW : 0),
+    constants.O_RDONLY |
+      (options.allowStream ? 0 : NONBLOCK) |
+      (options.noFollow ? NOFOLLOW : 0),
   );
   try {
-    if (!fstatSync(fd).isFile()) {
-      if (!options.allowStream) throw new NotRegularFileError(source);
-      // A non-blocking read of a pipe nobody writes to yet looks like its end,
-      // so a pipe the operator named is opened again to wait for the writer.
-      const blocking = openSync(source, constants.O_RDONLY);
-      closeSync(fd);
-      fd = blocking;
+    if (!options.allowStream && !fstatSync(fd).isFile()) {
+      throw new NotRegularFileError(source);
     }
     return readToEnd(fd, source);
   } finally {

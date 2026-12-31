@@ -350,7 +350,7 @@ orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <d
 ```
 
 `run new` creates `.ai/runs/<YYYY-MM-DD>-<slug>/` from the installed
-templates, records each repository's HEAD as the `run-base` markers, sets the
+templates (refused when their directory is, or lies behind, a symbolic link), records each repository's HEAD as the `run-base` markers, sets the
 `mode` and `outward` markers, and writes the `.ai/run` pointer in each
 repository; `run bind` adds one more repository to a run; `run close` removes
 the pointers that name a run, also after its directory is deleted. A pointer

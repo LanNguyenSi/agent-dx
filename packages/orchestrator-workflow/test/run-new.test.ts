@@ -11,6 +11,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -752,6 +753,37 @@ describe("CLI: orchestrator-workflow run new", { timeout: 120_000 }, () => {
     expect(cli(["run", "new", "x", "--bogus"], ws).status).toBe(2);
     expect(runsIn(ws)).toEqual([]);
   });
+
+  // The outside directory holds a further file, which a followed link would
+  // copy into the run.
+  it.each([
+    [join(".ai", "workflow", "templates"), "with the templates", true],
+    [join(".ai", "workflow"), "with the templates", true],
+    [".ai", "with the templates", true],
+    [join(".ai", "workflow", "templates"), "without templates", false],
+  ])(
+    "refuses a symbolic link at %s to a directory %s",
+    (linked, _label, filled) => {
+      const ws = workspace();
+      const outside = join(root, `outside-${counter}`);
+      const templates = join(ws, ".ai", "workflow", "templates");
+      writeFileSync(join(templates, "private.txt"), "outside");
+      if (!filled) rmSync(join(templates, "00-goal.md"));
+      renameSync(join(ws, linked), outside);
+      symlinkSync(outside, join(ws, linked));
+
+      const runs = join(ws, "runs");
+      const result = cli(
+        ["run", "new", "demo", "--no-repo", "--runs-dir", runs],
+        ws,
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        `Refusing to follow the symbolic link ${join(ws, linked)} (it points to ${outside})`,
+      );
+      expect(existsSync(runs)).toBe(false);
+    },
+  );
 });
 
 describe("CLI: orchestrator-workflow run bind", { timeout: 120_000 }, () => {

@@ -9,6 +9,9 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  closeSync,
+  constants,
+  openSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -2095,6 +2098,41 @@ describe("--codex-fallback on the command line", () => {
       expect(result.stderr).toContain(message);
     },
     60_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "reads an option file from a pipe the operator names",
+    () => {
+      const routing = jsonFile("piped", {
+        claude: {
+          implementer: { medium: { model: "piped-model", effort: "medium" } },
+        },
+      });
+      const result = spawnSync(
+        "sh",
+        [
+          "-c",
+          `mkfifo "$1.pipe" || exit 9
+           cat "$1" > "$1.pipe" &
+           shift; exec "$@"`,
+          "sh",
+          routing,
+          process.execPath,
+          ...["--import", "tsx", "src/cli.ts", "init", target, "--yes"],
+          ...["--harness", "claude", "--routing", `${routing}.pipe`],
+        ],
+        { cwd: PACKAGE_DIR, encoding: "utf8", timeout: 30_000 },
+      );
+      // Lets a writer go whose pipe the command did not open.
+      closeSync(
+        openSync(`${routing}.pipe`, constants.O_RDONLY | constants.O_NONBLOCK),
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(
+        readFileSync(join(target, ".claude/agents/implementer.md"), "utf8"),
+      ).toContain("model: piped-model");
+    },
+    40_000,
   );
 
   it.each(["init", "setup", "apply"])(

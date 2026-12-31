@@ -1162,6 +1162,10 @@ describe("CLI: orchestrator-workflow run check", { timeout: 60_000 }, () => {
       "%s over the read limit is a finding, also without --close",
       (name, code) => {
         const dir = closing();
+        truncateSync(join(dir, name), 8 * 1024 * 1024);
+        const atLimit = check(dir);
+        expect(atLimit.status).toBe(0);
+        expect(atLimit.report.findings).toEqual([]);
         truncateSync(join(dir, name), 8 * 1024 * 1024 + 1);
         const plain = check(dir);
         expect(plain.status).toBe(1);

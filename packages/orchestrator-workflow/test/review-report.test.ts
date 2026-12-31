@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
@@ -1360,6 +1360,64 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
           note: STRUCTURAL_ONLY_NOTE,
         });
       },
+    );
+
+    // The writer blocks in its open until the reader arrives, then writes and
+    // is gone at once.
+    it.skipIf(process.platform === "win32")(
+      "reads a named pipe whose writer already waits",
+      async () => {
+        const pipe = join(dir, "pipe");
+        execFileSync("mkfifo", [pipe]);
+        const writer = spawn(
+          process.execPath,
+          [
+            "-e",
+            `const fs = require("node:fs");
+             const text = fs.readFileSync(process.argv[2]);
+             fs.writeSync(1, "ready");
+             fs.writeFileSync(process.argv[1], text);`,
+            pipe,
+            join(FIXTURES_DIR, "valid.yaml"),
+          ],
+          { stdio: ["ignore", "pipe", "ignore"], timeout: 25_000 },
+        );
+        await new Promise((done) => writer.stdout.once("data", done));
+        await new Promise((done) => setTimeout(done, 300));
+        // Pauses after the open, so the writer is done and gone by then.
+        const preload = join(dir, "pause-after-open.mjs");
+        writeFileSync(
+          preload,
+          `import fs from "node:fs";
+           import { syncBuiltinESMExports } from "node:module";
+           const { openSync } = fs;
+           fs.openSync = (path, ...rest) => {
+             const fd = openSync(path, ...rest);
+             if (path === ${JSON.stringify(pipe)}) {
+               Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+             }
+             return fd;
+           };
+           syncBuiltinESMExports();`,
+        );
+        const result = spawnSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--import",
+            pathToFileURL(preload).href,
+            "src/cli.ts",
+            "validate-review-report",
+            pipe,
+          ],
+          { cwd: PACKAGE_DIR, encoding: "utf8", timeout: 15_000 },
+        );
+        writer.kill();
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain("Structurally valid reviewer return.");
+      },
+      40_000,
     );
 
     // An operator can name a pipe (`<(command)` is /dev/fd/N). The writer is

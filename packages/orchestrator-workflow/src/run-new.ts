@@ -43,6 +43,7 @@ import {
   parseGoalMarkers,
   type RunMode,
 } from "./run-state.js";
+import { TargetFs } from "./target-fs.js";
 
 const GOAL_FILE = "00-goal.md";
 const TEMPLATES_REL = join(".ai", "workflow", "templates");
@@ -343,6 +344,10 @@ export function runNew(options: RunNewOptions): RunNewResult {
   }
 
   const templates = join(options.cwd, TEMPLATES_REL);
+  // Before the listing: every regular file found there is copied into the run,
+  // so a link at or above the directory would copy files from outside.
+  const targetFs = new TargetFs(options.cwd);
+  targetFs.assertSafe(templates);
   let templateNames: string[];
   try {
     templateNames = readdirSync(templates).filter((name) =>
@@ -399,7 +404,7 @@ export function runNew(options: RunNewOptions): RunNewResult {
   }
 
   const goal = fillGoalTemplate(
-    readTextBounded(join(templates, GOAL_FILE), { noFollow: true }),
+    targetFs.readText(join(templates, GOAL_FILE)),
     repos,
     mode,
     outward,

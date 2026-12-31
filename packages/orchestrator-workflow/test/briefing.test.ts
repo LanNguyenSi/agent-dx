@@ -6,6 +6,9 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
+  closeSync,
+  constants,
+  openSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -1771,6 +1774,52 @@ describe(
             got: expect.stringContaining(words),
           },
         ]);
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "reads the briefing and the rules file from pipes the operator names",
+      () => {
+        const rules = write(
+          "piped-rules.json",
+          JSON.stringify({
+            rules: [
+              {
+                roles: ["implementer"],
+                require: { field: "no_such_field" },
+                message: "from the piped rules",
+              },
+            ],
+          }),
+        );
+        const result = spawnSync(
+          "sh",
+          [
+            "-c",
+            `mkfifo rules.pipe briefing.pipe || exit 9
+             cat "$1" > rules.pipe & cat "$2" > briefing.pipe &
+             shift 2; exec "$@"`,
+            "sh",
+            rules,
+            write("piped.yaml", valid),
+            process.execPath,
+            ...["--import", tsxLoader, cli, "validate-briefing"],
+            ...["--rules", "rules.pipe", "briefing.pipe"],
+          ],
+          { cwd: dir, encoding: "utf8", timeout: 25_000 },
+        );
+        // Lets a writer go whose pipe the command did not open.
+        for (const pipe of ["rules.pipe", "briefing.pipe"]) {
+          closeSync(
+            openSync(
+              join(dir, pipe),
+              constants.O_RDONLY | constants.O_NONBLOCK,
+            ),
+          );
+        }
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stdout).toContain("(1 issue)");
+        expect(result.stdout).toContain("from the piped rules");
       },
     );
 
