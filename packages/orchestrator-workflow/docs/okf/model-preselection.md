@@ -133,10 +133,10 @@ below.
   `src/models.ts:18#"export const READ_ONLY_ROLES: ReadonlySet<Role> = new"`) additionally get
   `disallowedTools: Edit, Write, NotebookEdit` right after `effort:`
   (`src/init.ts:704-705#"disallowedTools: Edit, Write, NotebookEdit"`). Test coverage:
-  `test/init.test.ts:116#"expect(slicer).toMatch(/^model: opus$/m);"` (the task-slicer carries `model: opus`) and
-  `test/init.test.ts:117-122#"{{MODEL}}"` (`model: opus` present, and the
+  `test/init.test.ts:119#"expect(slicer).toMatch(/^model: opus$/m);"` (the task-slicer carries `model: opus`) and
+  `test/init.test.ts:120-125#"{{MODEL}}"` (`model: opus` present, and the
   `{{MODEL}}` placeholder is not left unsubstituted) and
-  `test/init.test.ts:488-532#"expect(claudeSlicer).toContain("` (per-role alias mix installs correctly for Claude while
+  `test/init.test.ts:491-535#"expect(claudeSlicer).toContain("` (per-role alias mix installs correctly for Claude while
   opencode differs, see below).
 - **opencode.** opencode needs a fully-qualified `provider/model-id`.
   `opencodeModelValue` (the pure fallback used when the CLI has not already
@@ -145,7 +145,7 @@ below.
   richer: when the `opencode` harness is selected, `resolveInitInputs`
   (`cli-inputs.ts`) shells out to
   `opencode models`, parses the catalog (`loadOpencodeCatalog`,
-  `src/opencode.ts:374-405#"const models = parseOpencodeCatalog(stdout);"`), auto-detects the provider offering Claude
+  `src/opencode.ts:384-415#"const models = usableCatalog(stdout);"`), auto-detects the provider offering Claude
   models (`detectProvider`, `src/opencode.ts:49-73#"return { provider: undefined, ambiguous: false };"`; exactly one candidate
   provider resolves automatically, more than one triggers an "ambiguous,
   pass `--opencode-provider`" warning, none triggers a "no provider found"
@@ -161,14 +161,14 @@ below.
   default effort (0.22.0)" below for the dispatch rule. Nested-path providers
   such as `openrouter/anthropic/claude-...` are never alias-auto-resolved and
   must be passed as fully-qualified `--models` entries (`packages/orchestrator-workflow/docs/model-routing-reference.md:378#"reviewer=openrouter/anthropic/claude-opus-4.8"`,
-  confirmed by `test/init.test.ts:503-526#"expect(slicer).not.toContain("`, `openrouter/some-model` passes
+  confirmed by `test/init.test.ts:506-529#"expect(slicer).not.toContain("`, `openrouter/some-model` passes
   through unchanged). Confirmed end-to-end when the `opencode` binary is
-  absent: every role's file omits `model:` (`test/init.test.ts:2367-2375#"${role}.md must not contain model:"`,
+  absent: every role's file omits `model:` (`test/init.test.ts:2370-2378#"${role}.md must not contain model:"`,
   the loop is `for (const role of ROLES)` so it already covers `advisor` for
   free, no test edit needed for the 0.21.0 role addition; an omitted `model:`
   also means `opencodeEffortLine` short-circuits to no effort line, so this
   case is unaffected by the 0.22.0 pin), and for a catalog that offers no Claude model the disambiguation hint goes to
-  stderr, never stdout (`test/init.test.ts:2391-2397#"expect(result.stdout).not.toContain("`). A failed lookup (no catalog at all) is told apart from that: one warning names the cause and the roles left without a model, and the opencode maps stay as they were recorded, so a later run looks up again (`cli-inputs.ts:424#"if (lookupFailed) {"`).
+  stderr, never stdout (`test/init.test.ts:2394-2400#"expect(result.stdout).not.toContain("`). A failed lookup (no catalog at all) is told apart from that: one warning names the cause and the roles left without a model, and the opencode maps stay as they were recorded, so a later run looks up again (`cli-inputs.ts:424#"if (lookupFailed) {"`).
 - **Codex.** Codex receives native `.codex/agents/<role>.toml` definitions
   selected by `--profile`, plus non-default `<role>-<tier>.toml` variants when
   `--tiers` is enabled. Each file carries `model`,
@@ -353,7 +353,7 @@ needs no live catalog lookup at all. The corrected wording
 "<alias>") could not be resolved to an opencode model id (<reason>); no
 opencode effort-tier variant files will be rendered for this class (Claude
 Code variants are unaffected).`, stating both the real rendering effect and
-the real harness scope; `test/init.test.ts:2410-2431#"expect(agents.sort()).toEqual(["` asserts the full
+the real harness scope; `test/init.test.ts:2413-2434#"expect(agents.sort()).toEqual(["` asserts the full
 wording verbatim (a review-round-2 strengthening of the fix-round-1 tests,
 which had only asserted the model class name appeared somewhere in
 stderr). `docs/model-routing-reference.md`'s opencode-effort prose (moved
@@ -378,15 +378,15 @@ since 0.22.0, to pre-0.19.0: the base file's own content changed with the
 silent model downgrade (the reviewer's `opus` default in particular),
 pinned with a content assertion (not just a file-set check) on the
 legacy-manifest path since fix-round-1 (review finding L1,
-`test/init.test.ts:1657-1673#"effort: medium"`, five-line frontmatter including the 0.22.0
+`test/init.test.ts:1660-1676#"effort: medium"`, five-line frontmatter including the 0.22.0
 `effort: medium` line) plus, since 0.22.0, a dedicated two-target diff test
-(`test/init.test.ts:1678-1712#"tiers: false,"`) that installs into two separate targets,
+(`test/init.test.ts:1681-1715#"tiers: false,"`) that installs into two separate targets,
 one with `tiers: true` and one with `tiers: false`, and asserts every
 role's default file is byte-for-byte identical between them on both
 harnesses. With `--profile full` and tiers on, that is 5 base files plus 10
 variants since 0.21.0 (was 4 base files plus 9 variants: 13 total, before
 advisor added its own base file plus one `xhigh` variant): 15 total per
-harness (`test/init.test.ts:1749-1794#"advisor's only variant is xhigh"` pins the count and, as a dedicated
+harness (`test/init.test.ts:1752-1797#"advisor's only variant is xhigh"` pins the count and, as a dedicated
 anti-downgrade check, that `reviewer.md` still carries `model: opus` and, since 0.21.0, `advisor.md`
 carries `model: fable` (`opus` before the per-role default routing), each with `effort: high` rather than no `effort:`
 line since 0.22.0). opencode's variant `model:` values come from a new,
@@ -394,21 +394,21 @@ separate resolution pass keyed by `ModelClass` instead of `Role`
 (`InitOptions.opencodeClassModels`, `init.ts:90-99#"opencodeClassModels?: Partial<Record<ModelClass, string | undefined>>;"`; resolved in `resolveInitInputs` at
 `cli-inputs.ts:528#"// and need no live catalog lookup, so they are unaffected)."`, mirroring the existing per-role opencode resolution just above
 it at `cli-inputs.ts:529-530#"Warning: Tier model class"`). The Claude-family-`variant:` and Ollama-no-effort-field
-provider-branch outcomes are pinned at `test/init.test.ts:1953-1997#"expect(implementerLow).not.toMatch(" and test/init.test.ts:2008-2026#"model: ollama/llama3"`; a
+provider-branch outcomes are pinned at `test/init.test.ts:1956-2000#"expect(implementerLow).not.toMatch(" and test/init.test.ts:2011-2029#"model: ollama/llama3"`; a
 resolved class id with no provider prefix at all (no `/`) reaches the same
 no-effort-field outcome as Ollama but via `opencodeEffortLine`'s
 `provider === undefined` branch rather than its `provider === "ollama"`
 one, a case review round 3 (R3-L2/R3-L4) found missing from both this
-doc's own prose and README's, pinned separately at `test/init.test.ts:2031-2054#"model: local-model"`; the plain
+doc's own prose and README's, pinned separately at `test/init.test.ts:2034-2057#"model: local-model"`; the plain
 `reasoningEffort:` outcome for every other non-Claude-family, non-Ollama,
-provider-qualified model is pinned at `test/init.test.ts:2059-2077#"reasoningEffort: high"`. The fix-round-1
+provider-qualified model is pinned at `test/init.test.ts:2062-2080#"reasoningEffort: high"`. The fix-round-1
 family-dispatch correction adds two more cases pinning that the `variant:`
 rule follows the model regardless of provider: `github-copilot/claude-sonnet-4.6`
-(`test/init.test.ts:2081-2100#"model: github-copilot/claude-sonnet-4.6"`) and the nested `openrouter/anthropic/claude-sonnet-4.6`
-(`test/init.test.ts:2106-2132#"expect(reviewerXhigh).not.toContain("`) both still resolve to `variant:`, not `reasoningEffort:`. The
-unresolved-class guard is pinned at `test/init.test.ts:2135-2171#"Object.keys(manifest.files).some((path) => path.includes("` (an omitted
+(`test/init.test.ts:2084-2103#"model: github-copilot/claude-sonnet-4.6"`) and the nested `openrouter/anthropic/claude-sonnet-4.6`
+(`test/init.test.ts:2109-2135#"expect(reviewerXhigh).not.toContain("`) both still resolve to `variant:`, not `reasoningEffort:`. The
+unresolved-class guard is pinned at `test/init.test.ts:2138-2174#"Object.keys(manifest.files).some((path) => path.includes("` (an omitted
 `opencodeClassModels` renders zero variant files and leaves no ledger
-entry), and a standalone invariant test (`test/init.test.ts:2175-2177#"expect(ROLE_TIERS[role], role).toContain(DEFAULT_TIER[role]);"`) asserts
+entry), and a standalone invariant test (`test/init.test.ts:2178-2180#"expect(ROLE_TIERS[role], role).toContain(DEFAULT_TIER[role]);"`) asserts
 `DEFAULT_TIER[role]` is always a member of `ROLE_TIERS[role]` for every
 role: nothing in the type system enforces that relationship, so a
 hand-edited `models.ts` could otherwise define a default tier the role's
@@ -444,14 +444,14 @@ effort field either way, identical to the tiers-off era's own output on
 that specific axis. `opencodeVariantEffortLine` was renamed to
 `opencodeEffortLine` in the same commit since the function is no longer
 variant-exclusive; its own dispatch logic is unchanged. Test coverage:
-`test/init.test.ts:1824-1830#"// no-effort-pin era output byte for byte on this axis."` (opencode default files: reviewer/advisor get
+`test/init.test.ts:1827-1833#"// no-effort-pin era output byte for byte on this axis."` (opencode default files: reviewer/advisor get
 `variant: high` on an anthropic-resolved model, the three medium-default
 roles get no effort field at all, matching the pre-0.22.0 byte shape on
 that axis) plus the legacy-frontmatter and two-target byte-identity tests
 cited above. `docs/model-routing-reference.md`'s "Effort tiers" section
 (moved from README.md) gained a new "Every
 default file carries its own pinned effort, independent of `--tiers`"
-paragraph stating the same rule (`packages/orchestrator-workflow/docs/model-routing-reference.md:448#"effort deterministic and independent of the caller's session."`), and the CHANGELOG
+paragraph stating the same rule (`packages/orchestrator-workflow/docs/model-routing-reference.md:451#"effort deterministic and independent of the caller's session."`), and the CHANGELOG
 0.22.0 entry leads with this behavior change since it is user-visible and
 session-effort-dependent, not just an additive feature. the skill's
 `references/delegation-and-tiers.md` states it once, in a dedicated bullet
@@ -481,9 +481,9 @@ negatable-option pairing (`--tiers` / `--no-tiers` declared under the same
 when `--tiers` is passed, `false` when `--no-tiers` is passed, and
 `undefined` when neither is passed; verified end-to-end against the
 installed commander version rather than assuming the pairing behavior:
-`test/init.test.ts:2267#"no previous manifest to persist"` (`--no-tiers`
+`test/init.test.ts:2270#"no previous manifest to persist"` (`--no-tiers`
 on a fresh install with no previous manifest to persist) and
-`test/init.test.ts:2279-2296#"now untracked after tiers were turned off"`
+`test/init.test.ts:2282-2299#"now untracked after tiers were turned off"`
 (the true->false transition on a re-run). An
 explicit `--tiers` or `--no-tiers` always turns it on or off; a plain
 re-run (neither flag) keeps whatever the previous install had; a fresh
@@ -495,7 +495,7 @@ M2; before the fix this transition was silent, see
 `full -> minimal` downgrade that also had `tiers: true` now notes the
 dropped roles' tier-variant files too, not just their base files
 (`init.ts:1025-1034#"variantPath}: now untracked after the full"`, review finding M3;
-`test/init.test.ts:1054-1091#"The variant files themselves are untouched, only untracked, same as"` pins the note count, since 0.21.0 asserting 8
+`test/init.test.ts:1057-1094#"The variant files themselves are untouched, only untracked, same as"` pins the note count, since 0.21.0 asserting 8
 notes rather than 6 for the base-plus-tiers case: advisor became a third
 dropped role, contributing 1 base-file note plus 1 non-default-tier note of
 its own, purely from `ROLES` growing by one in `src/models.ts`, no code
@@ -509,10 +509,10 @@ misreported as a leftover, and a real leftover under a harness this run
 happens to drop is still reported; see
 [install-fence-mechanics.md](install-fence-mechanics.md)'s "What `init`
 writes" section for the full mechanics, and
-`test/init.test.ts:1112-1176#"The .opencode harness was only just added this run and was never"`'s dedicated `describe` for both cases exercised
+`test/init.test.ts:1115-1179#"The .opencode harness was only just added this run and was never"`'s dedicated `describe` for both cases exercised
 directly. That block's own mutation probe covered only the *tiers-off* note
 loop's ledger gate; review round 3 (R3-L1) added a sibling
-`test/init.test.ts:1200-1234#"note) => !note.includes("` `describe` proving the ledger gate inside the
+`test/init.test.ts:1203-1237#"note) => !note.includes("` `describe` proving the ledger gate inside the
 *full -> minimal profile-downgrade* loop's own tier-variant sub-loop
 (`init.ts` ~453) the same way, after a mutant that always pushed that note
 (`if (true)` in place of the `previous.files` check) survived the full
@@ -552,7 +552,7 @@ override-vs-persist rule now also covers `--profile` (`src/cli-inputs.ts:358#"if
 and, since 0.19.0, `--tiers`/`--no-tiers` (`src/cli-inputs.ts:392#"const tiers = opts.tiers ?? previous?.tiers ?? false;"`, see
 "Effort tiers" above): a plain re-run keeps the previously installed value
 for each, an explicit flag overrides it. Test:
-`test/init.test.ts:1317-1336#"model: haiku"` runs `init --models implementer=haiku`, then a
+`test/init.test.ts:1320-1339#"model: haiku"` runs `init --models implementer=haiku`, then a
 plain `init` re-run, and asserts the manifest and the installed
 `.claude/agents/implementer.md` both still carry `haiku`. A hand-edited or
 damaged (but still readable) manifest degrades gracefully per-field: a non-object `harnesses`
@@ -560,13 +560,13 @@ falls back to `[]` filtered against known harnesses, each model id is
 re-validated, with invalid entries dropped back to that role's default, a
 missing `profile` field degrades to `"full"` rather than `"minimal"`, and
 (since 0.19.0) a missing `tiers` field degrades to `false`
-(`src/init.ts:545-651#"? { pin: candidate.pin.trim() }"`; end-to-end proof at `test/init.test.ts:285-326#"expect(manifest.models.implementer).toBe("`,
+(`src/init.ts:545-651#"? { pin: candidate.pin.trim() }"`; end-to-end proof at `test/init.test.ts:288-329#"expect(manifest.models.implementer).toBe("`,
 where a malformed `reviewer: 'opus: "x"'` is dropped to `opus` while a valid
 sibling `implementer: "haiku"` survives; the `profile`-fallback proof is
-`test/init.test.ts:751-780#"should exist under the full-profile fallback"`, see
+`test/init.test.ts:754-783#"should exist under the full-profile fallback"`, see
 [install-fence-mechanics.md](install-fence-mechanics.md) for why that test
 starts from a target with no prior `full` install; the `tiers`-fallback
-proof is `test/init.test.ts:1619-1664#"explorer.md has no frontmatter block"`, see "Effort tiers" above).
+proof is `test/init.test.ts:1622-1667#"explorer.md has no frontmatter block"`, see "Effort tiers" above).
 
 The recommended agent-led install path inspects detected harnesses, existing
 repo and operator manifests, native capabilities, and authorization before it

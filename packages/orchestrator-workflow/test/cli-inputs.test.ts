@@ -15,6 +15,9 @@ import { resolveInitInputs } from "../src/cli-inputs.js";
 import { MANIFEST_PATH, readInstalledManifest } from "../src/init.js";
 import type { Manifest } from "../src/init.js";
 import { DEFAULT_MODELS, DEFAULT_PROFILE } from "../src/models.js";
+import { withoutShellLookupLimit } from "./shell-env.js";
+
+withoutShellLookupLimit();
 
 /**
  * Unit coverage for `resolveInitInputs`, extracted from `init`'s CLI action
@@ -347,14 +350,23 @@ describe("resolveInitInputs: opencode branch", () => {
   });
 
   it("warns about an unusable OW_OPENCODE_TIMEOUT_MS and still looks the models up", async () => {
+    const unusable =
+      "Warning: OW_OPENCODE_TIMEOUT_MS is not a positive whole number of milliseconds; ignored, the default limit of 10000 ms applies";
     standIn(ALL_CLAUDE);
     const result = await withEnv("OW_OPENCODE_TIMEOUT_MS", "soon", () =>
       resolveOpencode(),
     );
-    expect(result.warnings).toEqual([
-      "Warning: OW_OPENCODE_TIMEOUT_MS is not a positive whole number of milliseconds; ignored, the default limit of 10000 ms applies",
-    ]);
+    expect(result.warnings).toEqual([unusable]);
     expect(result.opencodeModels?.implementer).toBe("p/claude-sonnet-4");
+
+    standIn("exit 2");
+    const failed = await withEnv("OW_OPENCODE_TIMEOUT_MS", "soon", () =>
+      resolveOpencode(),
+    );
+    expect(failed.warnings).toEqual([
+      unusable,
+      expect.stringContaining("failed: exit code 2, no error output."),
+    ]);
   });
 
   it("names a missing home directory, not a missing program", async () => {
@@ -375,6 +387,31 @@ describe("resolveInitInputs: opencode branch", () => {
     expect(result.warnings).toEqual([]);
     expect(result.opencodeModels?.implementer).toBe("p/claude-sonnet-4");
   });
+
+  it("uses the catalog of a program that exited 0 and left its error output open, and nothing else at the limit", async () => {
+    const leftOpen = "/bin/sleep 3 >/dev/null &";
+    const late = "no answer within the time limit of 1000 ms";
+    const rows: [string, string, string | undefined][] = [
+      ["exit 0 with a catalog", `${leftOpen} ${ALL_CLAUDE}`, undefined],
+      ["exit 3 with a catalog", `${leftOpen} ${ALL_CLAUDE}; exit 3`, late],
+      ["exit 0 without a model id", `${leftOpen} echo done`, late],
+    ];
+    for (const [name, script, cause] of rows) {
+      standIn(script);
+      const result = await withEnv("OW_OPENCODE_TIMEOUT_MS", "1000", () =>
+        resolveOpencode(),
+      );
+      if (cause === undefined) {
+        expect(result.warnings, name).toEqual([]);
+        expect(result.opencodeModels?.implementer, name).toBe(
+          "p/claude-sonnet-4",
+        );
+      } else {
+        expect(result.warnings[0], name).toContain(`failed: ${cause} (`);
+        expect(result.opencodeModels, name).toBeUndefined();
+      }
+    }
+  }, 30_000);
 
   it("records inheritance when a successful lookup finds no Claude model", async () => {
     standIn(NO_CLAUDE);
@@ -440,7 +477,7 @@ describe("resolveInitInputs: opencode branch", () => {
       claude?: string;
       maps: [unknown, unknown];
       says: string[];
-      omits?: string;
+      omits?: string[];
     }[] = [
       {
         name: "--opencode-provider keeps the pinned leaves",
@@ -453,16 +490,20 @@ describe("resolveInitInputs: opencode branch", () => {
           `session model is inherited: ${others}.`,
           "--opencode-provider was not applied",
         ],
-        omits: "is kept",
+        omits: ["is kept", "No opencode role is left without a model"],
       },
       {
         name: "an alias override keeps the pinned leaf",
         previous: pinned(),
-        opts: { models: "implementer=opus" },
+        opts: { models: "implementer=opus", tiers: true },
         implementer: leaf.model,
+        high: leaf.model,
         maps: [undefined, undefined],
         says: ["The recorded opencode model of implementer is kept;"],
-        omits: "--opencode-provider was not applied",
+        omits: [
+          "--opencode-provider was not applied",
+          "No opencode role is left without a model",
+        ],
       },
       {
         name: "an alias override still reaches Claude Code",
@@ -488,7 +529,7 @@ describe("resolveInitInputs: opencode branch", () => {
         implementer: "q/model-x",
         maps: [undefined, undefined],
         says: [`session model is inherited: ${others}.`],
-        omits: "is kept",
+        omits: ["is kept", "is not applied to that record"],
       },
       {
         name: "a fully qualified override beside a recorded map",
@@ -497,7 +538,10 @@ describe("resolveInitInputs: opencode branch", () => {
         implementer: "q/model-x",
         maps: [{ implementer: "q/model-x" }, undefined],
         says: [`Without one by an earlier record, which stays: ${others}`],
-        omits: "session model is inherited",
+        omits: [
+          "session model is inherited",
+          "No opencode role is left without a model",
+        ],
       },
       {
         name: "a --routing leaf is not reported as kept",
@@ -512,7 +556,7 @@ describe("resolveInitInputs: opencode branch", () => {
         implementer: "r/m",
         maps: [undefined, undefined],
         says: ["--opencode-provider was not applied"],
-        omits: "is kept",
+        omits: ["is kept"],
       },
       {
         name: "recorded role inheritance, tiers newly on",
@@ -525,7 +569,22 @@ describe("resolveInitInputs: opencode branch", () => {
           "(Claude Code variants are unaffected). This is not recorded",
           "Without one by an earlier record, which stays: explorer, task-slicer, implementer, reviewer, advisor (--opencode-provider <id>",
         ],
-        omits: "session model is inherited",
+        omits: [
+          "session model is inherited",
+          "is not applied to that record",
+          "No opencode role is left without a model",
+        ],
+      },
+      {
+        name: "an alias override on a role recorded as inheriting",
+        previous: inherited,
+        opts: { models: "implementer=opus", tiers: true },
+        implementer: undefined,
+        maps: [{}, undefined],
+        says: [
+          "The model chosen for implementer is not applied to that record; pass --models again once the lookup works.",
+        ],
+        omits: ["No opencode role is left without a model"],
       },
       {
         name: "recorded class map, provider change",
@@ -564,8 +623,8 @@ describe("resolveInitInputs: opencode branch", () => {
       expect(result.warnings, row.name).toHaveLength(1);
       for (const text of row.says)
         expect(result.warnings[0], row.name).toContain(text);
-      if (row.omits)
-        expect(result.warnings[0], row.name).not.toContain(row.omits);
+      for (const text of row.omits ?? [])
+        expect(result.warnings[0], row.name).not.toContain(text);
     }
   });
 
@@ -578,6 +637,16 @@ describe("resolveInitInputs: opencode branch", () => {
       "Warning: opencode model lookup (`opencode models`) failed: program not found: no opencode on PATH. No opencode role is left without a model.",
     ]);
     expect(result.routing.opencode?.reviewer?.high?.model).toBe("q/model-x");
+
+    // With tiers, --models covers no variant, so some files are still missing.
+    const tiered = await resolveOpencode(undefined, {
+      models: all,
+      tiers: true,
+    });
+    expect(tiered.warnings[0]).toContain(
+      "No opencode variant file is rendered",
+    );
+    expect(tiered.warnings[0]).not.toContain("No opencode role is left");
   });
 
   it("does not touch the opencode catalog at all when the opencode harness is not selected", async () => {

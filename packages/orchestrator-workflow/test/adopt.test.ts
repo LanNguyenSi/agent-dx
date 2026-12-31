@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -35,6 +35,9 @@ import {
   upsertOperatorTarget,
 } from "../src/operator-manifest.js";
 import type { OperatorManifestDefaults } from "../src/operator-manifest.js";
+import { withoutShellLookupLimit } from "./shell-env.js";
+
+withoutShellLookupLimit();
 
 /** `true` when running as root: `chmod`-based precondition tests below
  * (an unreadable directory, a read-only operator home) are meaningless for
@@ -964,6 +967,13 @@ describe("human output of every command that reads a manifest escapes what the m
     const manifest = readRepoManifest(target);
     patch(manifest);
     writeFileSync(repoManifestPath(target), JSON.stringify(manifest));
+    // A stand-in `opencode`: the rows that resolve a model need a catalog on
+    // machines with and without opencode.
+    const binDir = join(home, "stand-in-bin");
+    mkdirSync(binDir);
+    writeFileSync(join(binDir, "opencode"), "#!/bin/sh\necho openai/gpt-5\n", {
+      mode: 0o755,
+    });
     const result = spawnSync(
       process.execPath,
       ["--import", "tsx", "src/cli.ts", ...args()],
@@ -971,7 +981,11 @@ describe("human output of every command that reads a manifest escapes what the m
         cwd: PACKAGE_DIR,
         encoding: "utf8",
         timeout: 60_000,
-        env: { ...process.env, [OPERATOR_HOME_ENV]: home },
+        env: {
+          ...process.env,
+          PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,
+          [OPERATOR_HOME_ENV]: home,
+        },
       },
     );
     for (const stream of [result.stdout, result.stderr]) {

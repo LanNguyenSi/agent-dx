@@ -36,6 +36,9 @@ import {
 } from "../src/models.js";
 import { detectHarnesses } from "../src/detect.js";
 import { runUninstall } from "../src/uninstall.js";
+import { withoutShellLookupLimit } from "./shell-env.js";
+
+withoutShellLookupLimit();
 
 const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 

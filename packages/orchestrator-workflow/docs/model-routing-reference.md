@@ -396,15 +396,18 @@ a model:
 `OW_OPENCODE_TIMEOUT_MS` changes the time limit. It takes a positive whole
 number of milliseconds; any other value, the empty string included, gives a
 warning and the default of 10000. A program that ignores the stop signal
-(`SIGTERM`) is still waited for after the limit.
+(`SIGTERM`) is still waited for after the limit. A program that ended with
+status 0 but left a process holding an output stream is waited for up to the
+limit, and the catalog it printed is then used.
 
 A failed lookup records nothing new. The `opencodeModels` and
 `opencodeClassModels` maps of the manifest stay as they were, so the next
 `init`, `apply` or `setup` without flags asks again for every role and tier
 that has no model and no earlier record. Models recorded before are kept, also
-when the run passed `--opencode-provider` or an alias through `--models`; the
-warning says so, and the flag has to be passed again. Fully-qualified
-`--models` and `--routing` values apply as usual.
+when the run passed `--opencode-provider` or an alias through `--models`, and
+an alias is not applied to a role recorded as inheriting either; the warning
+says so, and the flag has to be passed again. Fully-qualified `--models` and
+`--routing` values apply as usual.
 
 A successful lookup that finds no model for a role is something else: the
 install records that the role inherits the session model, and later runs do

@@ -360,6 +360,16 @@ function describeSpawnError(
   return `it could not be started: ${message}`;
 }
 
+/** The lines of `opencode models` output, if one of them is a
+ * `provider/model-id`. */
+function usableCatalog(output: string): string[] | undefined {
+  const models = parseOpencodeCatalog(output);
+  const usable = models.some(
+    (line) => line.indexOf("/") > 0 && !MODEL_ID_FORBIDDEN_CHARS.test(line),
+  );
+  return usable ? models : undefined;
+}
+
 /**
  * Runs `opencode models` and returns the catalog, or the cause when there is
  * none (binary absent, non-zero exit, time limit, too much output, no
@@ -402,15 +412,23 @@ export function loadOpencodeCatalog(
       stdio: ["ignore", "pipe", "pipe"],
       cwd,
     });
-    const models = parseOpencodeCatalog(stdout);
-    const usable = models.some(
-      (line) => line.indexOf("/") > 0 && !MODEL_ID_FORBIDDEN_CHARS.test(line),
-    );
-    if (!usable) {
+    const models = usableCatalog(stdout);
+    if (models === undefined) {
       return failed("no usable line in its output (no provider/model-id)");
     }
     return { models, ...note };
   } catch (error) {
+    // The program can exit 0 and leave a process behind that keeps one of its
+    // pipes open until the limit; what it printed is complete then.
+    const { code, status, stdout } = error as {
+      code?: unknown;
+      status?: unknown;
+      stdout?: unknown;
+    };
+    if (code === "ETIMEDOUT" && status === 0) {
+      const models = usableCatalog(String(stdout));
+      if (models !== undefined) return { models, ...note };
+    }
     return failed(describeSpawnError(error, timeoutMs, cwd));
   }
 }

@@ -554,6 +554,7 @@ export async function resolveInitInputs(
     const unrendered: string[] = [];
     const recorded: string[] = [];
     const kept: string[] = [];
+    const notApplied: string[] = [];
     for (const role of rolesForProfile(profile)) {
       for (const tier of selectedTiers(role, tiers)) {
         const isDefault = tier === DEFAULT_TIER[role];
@@ -571,6 +572,8 @@ export async function resolveInitInputs(
           if (isDefault && unresolvedRoles.includes(role)) kept.push(name);
         } else if (recordedOpencodeInheritance(previousMaps, role, tier)) {
           recorded.push(name);
+          if (isDefault && unresolvedRoles.includes(role))
+            notApplied.push(name);
         } else {
           (isDefault ? inherits : unrendered).push(name);
         }
@@ -594,6 +597,10 @@ export async function resolveInitInputs(
     if (recorded.length > 0)
       parts.push(
         `Without one by an earlier record, which stays: ${recorded.join(", ")} (--opencode-provider <id> resolves them once the lookup works).`,
+      );
+    if (notApplied.length > 0)
+      parts.push(
+        `The model chosen for ${notApplied.join(", ")} is not applied to that record; pass --models again once the lookup works.`,
       );
     if (inherits.length + unrendered.length + recorded.length === 0)
       parts.push("No opencode role is left without a model.");

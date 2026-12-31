@@ -28,6 +28,9 @@ import {
   opencodeClassLeafModel,
   recordedOpencodeInheritance,
 } from "../src/routing-state.js";
+import { withoutShellLookupLimit } from "./shell-env.js";
+
+withoutShellLookupLimit();
 
 /**
  * The default routing of a fresh install, written out as plain data so the

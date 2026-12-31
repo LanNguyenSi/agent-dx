@@ -354,7 +354,7 @@ own multi-target exit code is built from: `0` for
 `clean`/`divergent`/`version-lag`, `1` for `drift`, `2` for
 `missing`/`no-manifest`/`unverifiable`
 (doctor.ts:248-259#"return 0;",
-test/adopt.test.ts:986-987#"maps all seven TargetStatus values to adopt").
+test/adopt.test.ts:1000-1001#"maps all seven TargetStatus values to adopt").
 This three-way, per-status split is deliberately finer than `doctor`'s own
 two-way `0`/`1` aggregate exit code over all registered targets (above),
 which never derives a `2` from any individual target's status
