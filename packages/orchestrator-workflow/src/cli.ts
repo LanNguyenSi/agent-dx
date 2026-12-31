@@ -19,7 +19,13 @@ import { resolveInitInputs } from "./cli-inputs.js";
 import { HARNESSES, detectHarnesses } from "./detect.js";
 import type { Harness } from "./detect.js";
 import { DEFAULT_MODELS, PROFILES } from "./models.js";
-import { MANIFEST_PATH, readInstalledManifest, runInit } from "./init.js";
+import {
+  MANIFEST_PATH,
+  MANIFEST_WAY_OUT,
+  ManifestUnreadableError,
+  readInstalledManifest,
+  runInit,
+} from "./init.js";
 import type { Manifest } from "./init.js";
 import {
   CodexCatalogError,
@@ -645,10 +651,9 @@ program
  * applies this exact degradation rule for `pin` specifically; this helper
  * duplicates just that one check against a second, independent parse of
  * the same file, rather than changing `readInstalledManifest`'s return
- * shape to also report which fields it dropped. Read failures (missing
- * file, invalid JSON, non-object) are not this helper's concern: they are
- * already `readInstalledManifest`'s "no record" case, with no pin to warn
- * about either way.
+ * shape to also report which fields it dropped. A missing file has no pin
+ * to warn about, and an unusable one never gets here:
+ * `readInstalledManifest` refuses it first.
  */
 function repoManifestHasMalformedPin(targetDir: string): boolean {
   const path = join(targetDir, ".ai", "workflow", "manifest.json");
@@ -1445,33 +1450,6 @@ function operatorDefaultsFromRepoManifest(
   };
 }
 
-/**
- * True when the already-parsed repo manifest `raw` is a JSON object whose
- * `kit` field is a string that is not `"orchestrator-workflow"`: a manifest
- * written by some other tool at this well-known path, not a damaged or
- * hand-edited orchestrator-workflow one. Takes the already-parsed value
- * (rather than re-reading the file itself) so its caller controls exactly
- * how a read failure on that file is classified (fix-round-2: reading the
- * file here too, and swallowing any error into "not foreign", previously
- * folded an `EACCES` on the manifest file into the reinstall-advising
- * `unreadable-repo-manifest` branch instead of `unverifiable-repo-manifest`).
- * `readInstalledManifest` (init.ts) already treats any `kit` mismatch,
- * missing or otherwise, as "no record" (`undefined`); this needs its own
- * independent check to tell a genuinely foreign manifest apart from
- * `adopt`'s other `!repoManifest` causes (missing file, invalid JSON, a
- * manifest with `kit` absent or some other invalid field), the same way
- * `repoManifestHasMalformedPin` above re-parses independently for its own,
- * different question (fix-round, review finding L8).
- */
-function repoManifestIsForeign(raw: unknown): boolean {
-  if (typeof raw !== "object" || raw === null) return false;
-  const candidate = raw as Record<string, unknown>;
-  return (
-    typeof candidate.kit === "string" &&
-    candidate.kit !== "orchestrator-workflow"
-  );
-}
-
 program
   .command("adopt")
   .description(
@@ -1530,84 +1508,56 @@ program
       return;
     }
 
+    const repoManifestPath = join(targetDir, MANIFEST_PATH);
+    const reportUnverifiable = (): void => {
+      reportUsageError(
+        "unverifiable-repo-manifest",
+        `Could not verify the repository manifest at ${repoManifestPath} (its directory is not accessible); check its permissions and try again.`,
+      );
+    };
     let repoManifest: ReturnType<typeof readInstalledManifest>;
     try {
       repoManifest = readInstalledManifest(targetDir);
     } catch (error) {
-      if (!(error instanceof SymlinkRefusedError)) throw error;
-      reportUsageError("symlinked-repo-manifest", error.message);
+      if (error instanceof SymlinkRefusedError) {
+        reportUsageError("symlinked-repo-manifest", error.message);
+        return;
+      }
+      if (!(error instanceof ManifestUnreadableError)) throw error;
+      if (error.reason === "cannot-read") {
+        reportUnverifiable();
+      } else if (error.reason === "not-a-file") {
+        reportUsageError(
+          "unverifiable-repo-manifest",
+          `Could not verify the repository manifest at ${repoManifestPath}: ${error.detail}. ${MANIFEST_WAY_OUT}`,
+        );
+      } else if (error.reason === "foreign-kit") {
+        // Not a damaged orchestrator-workflow manifest but a different
+        // tool's file at the same well-known path, so no advice to restore
+        // or move it.
+        reportUsageError(
+          "foreign-manifest",
+          `${repoManifestPath} is not an orchestrator-workflow manifest; nothing was registered.`,
+        );
+      } else {
+        reportUsageError(
+          "unreadable-repo-manifest",
+          `Unreadable repository manifest at ${repoManifestPath}: ${error.detail}. ${MANIFEST_WAY_OUT}`,
+        );
+      }
       return;
     }
     if (!repoManifest) {
-      const repoManifestPath = join(targetDir, MANIFEST_PATH);
       // `statOrClassify` distinguishes "no such file" from every other
-      // stat failure (most commonly `EACCES` on `.ai/workflow` itself), the
-      // same distinction `doctor.ts`'s own `inspectTarget` relies on:
-      // plain `existsSync` swallows both alike and reports `false` either
-      // way, which previously misreported an inaccessible-but-installed
-      // repo as `no-repo-manifest` and advised `init`/`apply`, which would
-      // have overwritten it (fix-round, review finding M2).
-      const manifestStat = statOrClassify(repoManifestPath);
-      if (manifestStat.kind === "enoent") {
+      // stat failure (a file where a directory was expected), the same
+      // distinction `doctor.ts`'s own `inspectTarget` relies on.
+      if (statOrClassify(repoManifestPath).kind === "enoent") {
         reportUsageError(
           "no-repo-manifest",
           `No orchestrator-workflow install found in ${targetDir}; run 'orchestrator-workflow init' or 'orchestrator-workflow apply --target ${targetDir}' first.`,
         );
-      } else if (manifestStat.kind === "error") {
-        reportUsageError(
-          "unverifiable-repo-manifest",
-          `Could not verify the repository manifest at ${repoManifestPath} (its directory is not accessible); check its permissions and try again.`,
-        );
       } else {
-        // `manifestStat.kind === "ok"`: the manifest file itself stats
-        // fine (stat only needs search access on its ancestor directories,
-        // not read access on the file), so a mode-000 manifest file lands
-        // here too. Read its bytes once, ourselves, so an `EACCES`/`EPERM`
-        // (or any other non-`ENOENT` read failure) is told apart from a
-        // parse failure: `readInstalledManifest` and the old
-        // `repoManifestIsForeign` each re-read this same file and swallow
-        // that distinction, which previously folded an unreadable file into
-        // the reinstall-advising `unreadable-repo-manifest` branch instead
-        // of `unverifiable-repo-manifest` (fix-round-2).
-        let bytes: string | undefined;
-        try {
-          bytes = readFileSync(repoManifestPath, "utf8");
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ENOENT") {
-            reportUsageError(
-              "unverifiable-repo-manifest",
-              `Could not verify the repository manifest at ${repoManifestPath} (its directory is not accessible); check its permissions and try again.`,
-            );
-            return;
-          }
-        }
-        let raw: unknown;
-        let parseError = bytes === undefined;
-        if (bytes !== undefined) {
-          try {
-            raw = JSON.parse(bytes);
-          } catch {
-            parseError = true;
-          }
-        }
-        if (!parseError && repoManifestIsForeign(raw)) {
-          // Distinct from the generic "unreadable" case below (fix-round,
-          // review finding L8): this is not a damaged or hand-edited
-          // orchestrator-workflow manifest to repair, it is a different
-          // tool's manifest that happens to live at the same well-known
-          // path, and "repair it, or reinstall" is the wrong advice either
-          // way.
-          reportUsageError(
-            "foreign-manifest",
-            `${repoManifestPath} is not an orchestrator-workflow manifest; nothing was registered.`,
-          );
-        } else {
-          reportUsageError(
-            "unreadable-repo-manifest",
-            `Unreadable repository manifest at ${repoManifestPath}; repair it, or run \`orchestrator-workflow apply --target ${targetDir}\` to reinstall.`,
-          );
-        }
+        reportUnverifiable();
       }
       return;
     }

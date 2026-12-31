@@ -477,6 +477,51 @@ describe("adopt", () => {
     expect(existsSync(operatorManifestPath())).toBe(false);
   });
 
+  it.each([
+    [
+      "an array",
+      "unreadable-repo-manifest",
+      () => writeFileSync(repoManifestPath(target), "[]"),
+    ],
+    [
+      "without a kit name",
+      "unreadable-repo-manifest",
+      () => writeFileSync(repoManifestPath(target), '{"version":"1.0.0"}'),
+    ],
+    [
+      "a directory",
+      "unverifiable-repo-manifest",
+      () => mkdirSync(repoManifestPath(target)),
+    ],
+    [
+      "below a file named .ai",
+      "unverifiable-repo-manifest",
+      () => {
+        rmSync(join(target, ".ai"), { recursive: true });
+        writeFileSync(join(target, ".ai"), "x");
+      },
+    ],
+  ])(
+    "--json: a manifest path that is %s reports %s and exits 2",
+    (_label, code, arrange) => {
+      mkdirSync(join(target, ".ai", "workflow"), { recursive: true });
+      arrange();
+      const result = runAdopt(target, "--json");
+      expect(result.status, result.stderr).toBe(2);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed).toMatchObject({
+        error: code,
+        exitCode: 2,
+        target: null,
+        registered: null,
+        bootstrapped: null,
+      });
+      expect(parsed.message).toContain(repoManifestPath(target));
+      expect(parsed.message).not.toContain("to reinstall");
+      expect(existsSync(operatorManifestPath())).toBe(false);
+    },
+  );
+
   // --- fix-round tests (L6) -----------------------------------------------
 
   it.skipIf(isRoot)(

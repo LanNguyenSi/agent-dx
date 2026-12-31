@@ -191,6 +191,21 @@ describe("TargetFs", () => {
     expectVictimUntouched();
   });
 
+  it("writeTextAtomic refuses a linked leaf or parent and writes nothing in dry-run mode", () => {
+    symlinkSync(victim, join(repo, "link.txt"));
+    symlinkSync(outside, join(repo, "dir-link"));
+    const fs = new TargetFs(repo);
+    expect(() => fs.writeTextAtomic(join(repo, "link.txt"), "kit")).toThrow(
+      SymlinkRefusedError,
+    );
+    expect(() =>
+      fs.writeTextAtomic(join(repo, "dir-link", "victim.txt"), "kit"),
+    ).toThrow(SymlinkRefusedError);
+    fs.withDryRun(true).writeTextAtomic(join(repo, "a", "f.txt"), "kit");
+    expect(entries(repo)).toEqual(["dir-link", "link.txt"]);
+    expectVictimUntouched();
+  });
+
   it("writeText creates missing parents and the file in a normal tree", () => {
     const fs = new TargetFs(repo);
     fs.writeText(join(repo, "a", "b", "f.txt"), "kit");

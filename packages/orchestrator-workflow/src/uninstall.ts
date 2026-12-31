@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
-import { isContainedRelativePath, readInstalledManifest } from "./init.js";
+import {
+  isContainedRelativePath,
+  MANIFEST_PATH,
+  readInstalledManifest,
+} from "./init.js";
 import {
   AGENTS_MD_HEADING,
   CLAUDE_IMPORT_LINE,
@@ -129,7 +133,17 @@ export function runUninstall(options: {
   const manifest = readInstalledManifest(targetDir);
   if (!manifest) {
     throw new Error(
-      `No orchestrator-workflow install found in ${targetDir} (missing or unreadable .ai/workflow/manifest.json)`,
+      `No orchestrator-workflow install found in ${targetDir} (missing .ai/workflow/manifest.json)`,
+    );
+  }
+  const manifestPath = join(targetDir, MANIFEST_PATH);
+  // Without a file list nothing says which files the kit put there. Stop
+  // before the first removal: taking out the AGENTS.md section, the CLAUDE.md
+  // import and the manifest would leave the kit files behind with no record.
+  if (Object.keys(manifest.files).length === 0) {
+    throw new Error(
+      `${manifestPath} records no installed files, so uninstall cannot tell what the kit put there. ` +
+        "Nothing was removed. Remove the files by hand; INSTALL-AGENT.md of orchestrator-workflow lists them.",
     );
   }
   const report: UninstallReport = {
@@ -139,7 +153,6 @@ export function runUninstall(options: {
     notes: [],
   };
   const fs = new TargetFs(targetDir);
-  const manifestPath = join(targetDir, ".ai", "workflow", "manifest.json");
 
   // Refuse the whole run before the first removal when any path it would
   // touch is, or lies below, a symbolic link; a half-removed install is

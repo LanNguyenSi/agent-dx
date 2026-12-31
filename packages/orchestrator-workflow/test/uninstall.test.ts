@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -256,11 +257,18 @@ describe("damaged fences and missing installs", () => {
     expect(readFileSync(agentsPath, "utf8")).toContain("stale");
   });
 
-  it("throws a clear error when nothing is installed", () => {
-    expect(() => runUninstall({ targetDir: target })).toThrow(
-      /No orchestrator-workflow install found/,
-    );
-  });
+  it.each([
+    ["an empty target", () => {}],
+    ["a file named .ai", () => writeFileSync(join(target, ".ai"), "x")],
+  ])(
+    "throws a clear error when nothing is installed: %s",
+    (_label, prepare) => {
+      prepare();
+      expect(() => runUninstall({ targetDir: target })).toThrow(
+        /No orchestrator-workflow install found/,
+      );
+    },
+  );
 });
 
 describe("cli", () => {
@@ -287,6 +295,59 @@ describe("cli", () => {
       true,
     );
   });
+
+  const tree = () =>
+    readdirSync(target, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((name) => {
+        const path = join(target, name);
+        return [
+          name,
+          statSync(path).isFile() ? readFileSync(path, "utf8") : "",
+        ];
+      });
+  const manifestPath = () => join(target, ".ai", "workflow", "manifest.json");
+  const setFiles = (files: Record<string, string>) => {
+    const manifest = JSON.parse(readFileSync(manifestPath(), "utf8"));
+    writeFileSync(manifestPath(), JSON.stringify({ ...manifest, files }));
+  };
+
+  it.each([
+    ["empty", {}, []],
+    ["empty, with --force", {}, ["--force"]],
+    ["empty after reading", { "../outside": "0" }, []],
+  ])(
+    "uninstall removes nothing when the file list is %s",
+    (_label, files, flags) => {
+      runCli("init", target, "--yes", "--harness", "claude");
+      setFiles(files);
+      const before = tree();
+
+      const result = runCli("uninstall", target, "--yes", ...flags);
+      expect(result.status, result.stdout).toBe(1);
+      expect(result.stderr).toContain(
+        `${manifestPath()} records no installed files`,
+      );
+      expect(result.stderr).toContain("Remove the files by hand");
+      // The manifest, the AGENTS.md section and the CLAUDE.md import stay.
+      expect(tree()).toEqual(before);
+    },
+    30_000,
+  );
+
+  it("uninstall says that a truncated manifest is unreadable and removes nothing", () => {
+    runCli("init", target, "--yes", "--harness", "claude");
+    writeFileSync(manifestPath(), '{ "kit": ');
+    const before = tree();
+
+    const result = runCli("uninstall", target, "--yes");
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stderr).toContain(
+      `Unreadable install manifest ${manifestPath()}: it is not valid JSON`,
+    );
+    expect(result.stderr).not.toContain("No orchestrator-workflow install");
+    expect(tree()).toEqual(before);
+  }, 30_000);
 
   it("uninstall --yes removes the install", () => {
     runCli("init", target, "--yes", "--harness", "claude");

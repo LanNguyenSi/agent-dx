@@ -118,10 +118,16 @@ it with a regular file or directory and run again. Locally edited files are
 reported as conflicts and left alone, never overwritten silently; the
 exceptions are the kit-owned surfaces: `.ai/workflow/manifest.json` (the
 kit's state file, rewritten whenever the applied state changes) and the
-fenced AGENTS.md section itself, which is restored on re-run. The install
-is fully reversible: `npx orchestrator-workflow@0.69.0 uninstall` removes exactly
+fenced AGENTS.md section itself, which is restored on re-run. A manifest
+that exists but cannot be used (it cannot be read, is no regular file, is no
+JSON object, or carries another `kit` value) is never overwritten: `init` and
+`apply` end with exit 1 before changing anything, `--force` included; restore
+it from git, or move it aside and run again, which loses the recorded pin,
+routing and file list. An install by the installer is reversible:
+`npx orchestrator-workflow@0.69.0 uninstall` removes exactly
 this write surface again, keeping run history under `.ai/runs/` and any
-locally edited files. Network access is limited to the npm registry (for
+locally edited files. A hand install (step 4 below) cannot be removed that
+way; step 4 lists what to delete. Network access is limited to the npm registry (for
 `npx`) and, in the manual fallback, this repository on github.com /
 raw.githubusercontent.com. Native harness capability inspection is read-only;
 the workflow does not open a GUI or mutate global or fleet configuration.
@@ -327,6 +333,24 @@ steps in the repository you were asked to install into.
      A manual install may leave the `files` hash map empty; a later `init`
      run then treats existing kit files conservatively and reports conflicts
      rather than overwriting them.
+
+     `uninstall` cannot remove a hand install: with an empty `files` map it
+     ends with exit 1 before removing anything. Delete by hand what the steps
+     above created:
+     - `.ai/workflow/manifest.json` and `.ai/workflow/templates/00-goal.md`
+       through `06-handoff.md`
+     - `.ai/runs/.gitkeep` (the run folders next to it are your history)
+     - in `AGENTS.md`, the block from `<!-- orchestrator-workflow:begin -->`
+       to `<!-- orchestrator-workflow:end -->`
+     - in `CLAUDE.md`, the `@AGENTS.md` line, if the hand install added it
+     - the `orchestrator-workflow/` directory under `.claude/skills/`,
+       `.agents/skills/` and `.opencode/skills/`
+     - `.claude/agents/<role>.md` and `.opencode/agents/<role>.md` for the
+       roles of the installed profile
+
+     After a later `init` over a hand install, `uninstall` removes only the
+     kit files that run recorded (those matching the kit byte for byte, or
+     overwritten with `--force`); delete the remaining ones from this list.
 
 5. Verify the expected files and manifest entries, then report back: which
    harnesses and roles were installed; the exact model and effort per routed

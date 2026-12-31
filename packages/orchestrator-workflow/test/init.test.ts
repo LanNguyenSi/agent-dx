@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join, posix, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   checkKnowledgeEntry,
@@ -22,6 +23,7 @@ import {
   readInstalledManifest,
   runInit,
 } from "../src/init.js";
+import { ManifestUnreadableError } from "../src/index.js";
 import {
   DEFAULT_MODELS,
   DEFAULT_TIER,
@@ -780,6 +782,163 @@ describe("manifest missing the profile field (pre-profile-era manifest)", () => 
 
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     expect(manifest.profile).toBe("full");
+  });
+});
+
+describe("an existing manifest that cannot be used stops the install", () => {
+  const manifestPath = () => join(target, ".ai", "workflow", "manifest.json");
+  // A changed model, so an install that went ahead would rewrite files.
+  const changed = (force: boolean) => ({
+    ...defaultOptions(),
+    models: { ...DEFAULT_MODELS, implementer: "haiku" },
+    force,
+  });
+  const refusal = (force: boolean): ManifestUnreadableError => {
+    try {
+      runInit(changed(force));
+    } catch (error) {
+      expect(error).toBeInstanceOf(ManifestUnreadableError);
+      return error as ManifestUnreadableError;
+    }
+    throw new Error("the install went ahead");
+  };
+  const expectRefusal = (reason: string, words: string) => {
+    const before = snapshot(target);
+    for (const force of [false, true]) {
+      const error = refusal(force);
+      expect(error.reason).toBe(reason);
+      expect(error.message).toContain(
+        `Unreadable install manifest ${manifestPath()}: ${words}`,
+      );
+      expect(error.message).toContain(
+        "Restore it from git, or move it aside and run init or apply again; moving it aside loses the recorded pin, routing and file list.",
+      );
+    }
+    expect(snapshot(target)).toEqual(before);
+  };
+
+  it.each([
+    ["truncated", '{\n  "kit": "orchestr', "not-json", "it is not valid JSON"],
+    [
+      "in a merge conflict",
+      '<<<<<<< ours\n{"kit":"orchestrator-workflow"}\n=======\n{}\n>>>>>>> theirs\n',
+      "not-json",
+      "it is not valid JSON",
+    ],
+    ["empty", "", "not-json", "it is not valid JSON"],
+    ["an array", "[]", "not-an-object", "it does not hold a JSON object"],
+    ["null", "null", "not-an-object", "it does not hold a JSON object"],
+    ["a number", "7", "not-an-object", "it does not hold a JSON object"],
+    [
+      "another kit's",
+      '{"kit":"some-other-tool"}',
+      "foreign-kit",
+      "its `kit` names something other than orchestrator-workflow",
+    ],
+    ["without a kit name", '{"files":{}}', "no-kit", "it has no `kit` name"],
+  ])("a manifest that is %s", (_label, content, reason, words) => {
+    runInit(defaultOptions());
+    writeFileSync(manifestPath(), content);
+    expectRefusal(reason, words);
+  });
+
+  it("a directory at the manifest's path", () => {
+    runInit(defaultOptions());
+    rmSync(manifestPath());
+    mkdirSync(manifestPath());
+    expectRefusal("not-a-file", "it is not a regular file");
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
+    ["the manifest file", manifestPath],
+    ["the manifest's directory", () => join(target, ".ai", "workflow")],
+  ])("%s without access rights", (_label, locked) => {
+    runInit(defaultOptions());
+    const before = snapshot(target);
+    const mode = statSync(locked()).mode;
+    chmodSync(locked(), 0o000);
+    try {
+      for (const force of [false, true]) {
+        const error = refusal(force);
+        expect(error.reason).toBe("cannot-read");
+        expect(error.message).toContain(
+          `${manifestPath()}: it cannot be read (EACCES)`,
+        );
+      }
+    } finally {
+      chmodSync(locked(), mode);
+    }
+    expect(snapshot(target)).toEqual(before);
+  });
+
+  // Through the CLI and with a timeout: opening a named pipe would block.
+  it.skipIf(process.platform === "win32")(
+    "a named pipe at the manifest's path ends init with exit 1",
+    () => {
+      mkdirSync(join(target, ".ai", "workflow"), { recursive: true });
+      execFileSync("mkfifo", [manifestPath()]);
+      const result = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "src/cli.ts", "init", target, "--yes"],
+        { cwd: PACKAGE_DIR, encoding: "utf8", timeout: 30_000 },
+      );
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain("it is not a regular file");
+      expect(readdirSync(target)).toEqual([".ai"]);
+    },
+    40_000,
+  );
+});
+
+describe("the manifest is replaced atomically", () => {
+  const workflowDir = () => join(target, ".ai", "workflow");
+  const manifestPath = () => join(workflowDir(), "manifest.json");
+  const changed = () => ({
+    ...defaultOptions(),
+    models: { ...DEFAULT_MODELS, implementer: "haiku" },
+  });
+
+  it("puts a new file in place, keeps the mode and leaves no temporary file", () => {
+    runInit(defaultOptions());
+    chmodSync(manifestPath(), 0o600);
+    const inode = statSync(manifestPath()).ino;
+
+    runInit(changed());
+
+    const manifest = JSON.parse(readFileSync(manifestPath(), "utf8"));
+    expect(manifest.models).toMatchObject({ implementer: "haiku" });
+    expect(statSync(manifestPath()).ino).not.toBe(inode);
+    if (process.platform !== "win32") {
+      expect(statSync(manifestPath()).mode & 0o777).toBe(0o600);
+    }
+    expect(readdirSync(workflowDir()).sort()).toEqual([
+      "manifest.json",
+      "templates",
+    ]);
+  });
+
+  it("leaves the old file and no temporary file when the write fails", async () => {
+    runInit(defaultOptions());
+    const before = readFileSync(manifestPath(), "utf8");
+    vi.resetModules();
+    vi.doMock("node:fs", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("node:fs")>()),
+      renameSync: () => {
+        throw new Error("ENOSPC: no space left on device");
+      },
+    }));
+    try {
+      const failing = await import("../src/init.js");
+      expect(() => failing.runInit(changed())).toThrow(/ENOSPC/);
+    } finally {
+      vi.doUnmock("node:fs");
+      vi.resetModules();
+    }
+    expect(readFileSync(manifestPath(), "utf8")).toBe(before);
+    expect(readdirSync(workflowDir()).sort()).toEqual([
+      "manifest.json",
+      "templates",
+    ]);
   });
 });
 

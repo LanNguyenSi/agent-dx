@@ -47,7 +47,7 @@ import {
   opencodeClassLeafModel,
 } from "./routing-state.js";
 import type { OpencodeModelMaps } from "./routing-state.js";
-import { TargetFs } from "./target-fs.js";
+import { SymlinkRefusedError, TargetFs } from "./target-fs.js";
 import type { Report } from "./writers.js";
 import {
   emptyReport,
@@ -420,30 +420,125 @@ function parseKnowledgeBundles(
   return result;
 }
 
+/** Why an existing target manifest cannot serve as the install record. */
+export type ManifestRefusalReason =
+  | "cannot-read"
+  | "not-a-file"
+  | "not-json"
+  | "not-an-object"
+  | "no-kit"
+  | "foreign-kit";
+
+const MANIFEST_REFUSAL_DETAILS: Record<ManifestRefusalReason, string> = {
+  "cannot-read": "it cannot be read",
+  "not-a-file": "it is not a regular file",
+  "not-json": "it is not valid JSON",
+  "not-an-object": "it does not hold a JSON object",
+  "no-kit": "it has no `kit` name",
+  "foreign-kit": "its `kit` names something other than orchestrator-workflow",
+};
+
+export const MANIFEST_WAY_OUT =
+  "Restore it from git, or move it aside and run init or apply again; " +
+  "moving it aside loses the recorded pin, routing and file list.";
+
 /**
- * Reads the manifest of a previous install, if any. Manifests can be written
- * by hand (manual agent installs) or damaged, so every field is sanitized;
- * anything invalid degrades to "no record" instead of crashing or leaking
- * unvalidated values into generated frontmatter. The one exception is a
- * symbolic link on the manifest's path, which throws `SymlinkRefusedError`.
+ * Raised when a target has a file (or anything else) at the manifest's path
+ * that cannot serve as the install record. It is not the same as "no
+ * install": the recorded pin, routing and file list may still be in there, so
+ * no command may treat the target as fresh and write over it.
  */
-export function readInstalledManifest(targetDir: string): Manifest | undefined {
+export class ManifestUnreadableError extends Error {
+  readonly manifestPath: string;
+  readonly reason: ManifestRefusalReason;
+  /** The reason in words, with the system error code when there is one. */
+  readonly detail: string;
+
+  constructor(
+    manifestPath: string,
+    reason: ManifestRefusalReason,
+    code?: string,
+  ) {
+    const detail =
+      MANIFEST_REFUSAL_DETAILS[reason] +
+      (code === undefined ? "" : ` (${code})`);
+    super(
+      `Unreadable install manifest ${manifestPath}: ${detail}. ` +
+        `Nothing was changed. ${MANIFEST_WAY_OUT}`,
+    );
+    this.name = "ManifestUnreadableError";
+    this.manifestPath = manifestPath;
+    this.reason = reason;
+    this.detail = detail;
+  }
+}
+
+/**
+ * The manifest's content as a JSON object of this kit, or `undefined` when
+ * there is no manifest at all. Anything else at that path throws
+ * {@link ManifestUnreadableError}; a symbolic link on the path throws
+ * `SymlinkRefusedError`.
+ */
+function readManifestObject(
+  targetDir: string,
+): Record<string, unknown> | undefined {
   const path = join(targetDir, MANIFEST_PATH);
   const fs = new TargetFs(targetDir);
-  // `exists` throws SymlinkRefusedError for a link on the manifest's path
-  // rather than degrading to "no record": what the installer decides to
-  // write or remove is derived from this file, so it is never read through
-  // a link.
-  if (!fs.exists(path)) return undefined;
+  // What the installer decides to write or remove is derived from this file,
+  // so it is never read through a link: the `TargetFs` calls below throw
+  // `SymlinkRefusedError` for one.
+  const cannotRead = (error: unknown): never => {
+    if (error instanceof SymlinkRefusedError) throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    throw new ManifestUnreadableError(path, "cannot-read", code);
+  };
+  // Not `exists`: it reports a path it may not search as absent, and only a
+  // missing entry means "no install".
+  let kind: ReturnType<TargetFs["kindIfPresent"]>;
+  try {
+    kind = fs.kindIfPresent(path);
+  } catch (error) {
+    return cannotRead(error);
+  }
+  if (kind === undefined) return undefined;
+  // Checked before any open: opening a named pipe would block.
+  if (kind !== "file") throw new ManifestUnreadableError(path, "not-a-file");
+  let text: string;
+  try {
+    text = fs.readText(path);
+  } catch (error) {
+    return cannotRead(error);
+  }
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readText(path));
+    raw = JSON.parse(text);
   } catch {
-    return undefined;
+    throw new ManifestUnreadableError(path, "not-json");
   }
-  if (typeof raw !== "object" || raw === null) return undefined;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new ManifestUnreadableError(path, "not-an-object");
+  }
   const candidate = raw as Record<string, unknown>;
-  if (candidate.kit !== SKILL_NAME) return undefined;
+  if (candidate.kit !== SKILL_NAME) {
+    throw new ManifestUnreadableError(
+      path,
+      typeof candidate.kit === "string" ? "foreign-kit" : "no-kit",
+    );
+  }
+  return candidate;
+}
+
+/**
+ * Reads the manifest of a previous install, if any. `undefined` means there is
+ * no manifest; one that exists but cannot be used throws instead (see
+ * {@link readManifestObject}). Manifests can be written by hand (manual agent
+ * installs) or damaged, so inside a readable one every field is sanitized and
+ * an invalid value degrades to "no record" instead of crashing or leaking
+ * unvalidated values into generated frontmatter.
+ */
+export function readInstalledManifest(targetDir: string): Manifest | undefined {
+  const candidate = readManifestObject(targetDir);
+  if (candidate === undefined) return undefined;
 
   // Captured before filtering, and deliberately on the RAW array's own
   // length, not the filtered one: an invalid array element (a string, an
@@ -1339,9 +1434,8 @@ function runInitPass(options: InitOptions, fs: TargetFs): Report {
       report,
       manifestPath,
       `${JSON.stringify(manifest, null, 2)}\n`,
-      {
-        force: true,
-      },
+      // Atomic: a half-written manifest would be refused on the next run.
+      { force: true, atomic: true },
     );
   }
 
