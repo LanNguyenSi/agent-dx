@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `validate-briefing` and `validate-review-report` now refuse an input of more than 256 KiB (262144 bytes), from a file or from stdin, at the read itself, before any parsing of it. Before, they read up to the kit-wide 8 MiB and handed the whole input to the YAML parser, so one large or deeply nested briefing or reviewer return cost time and memory in a command that only had to refuse it. An oversized input still exits 2, with the usual JSON envelope under `--format json`, and its message names the limit that applied. Every other read of the kit keeps 8 MiB, the rules file of `validate-briefing` and every option file included. Upgrade note: a briefing or reviewer return longer than 256 KiB is no longer read, and no flag raises the bound: shorten the input, or validate a smaller part of it.
+
 ## [0.70.0] - 2026-12-31
 
 ### Added

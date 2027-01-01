@@ -294,6 +294,9 @@ either. Apart from the operator manifest in your home and the package's own
 files, no command reads more than 8 MiB from one file or from stdin: a larger
 input is an error that names the file and the limit (see
 [Install reference](docs/install-reference.md#read-limit)).
+`validate-briefing` and `validate-review-report` bound their input lower, at
+256 KiB (262144 bytes), and put the bound on the read, before any parsing of
+it, so an oversized or deeply nested input ends in bounded time.
 
 ## Uninstall
 

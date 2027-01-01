@@ -1332,16 +1332,20 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
       rmSync(dir, { recursive: true, force: true });
     });
 
+    // Pinned here, not read from the source: an oversized input of either
+    // validator ends at 256 KiB, not at the kit-wide 8 MiB.
+    const INPUT_LIMIT = 262144;
+
     it.each(["file", "stdin"])(
       "exits 2 for a %s over the read limit, with the JSON envelope under --format json",
       (source) => {
         // A valid return followed by a comment, so only the size is wrong.
-        const input = `${stringifyYaml(validDoc())}# ${"x".repeat(8 * 1024 * 1024)}`;
+        const input = `${stringifyYaml(validDoc())}# ${"x".repeat(INPUT_LIMIT)}`;
         const file = join(dir, "big.yaml");
         writeFileSync(file, input);
         const arg = source === "file" ? file : "-";
         const stdin = source === "file" ? undefined : input;
-        const words = `${source === "file" ? file : "stdin"} is over the read limit of 8388608 bytes (8 MiB)`;
+        const words = `${source === "file" ? file : "stdin"} is over the read limit of ${INPUT_LIMIT} bytes (256 KiB)`;
 
         const text = run([arg], stdin);
         expect(text.status).toBe(2);
@@ -1359,6 +1363,67 @@ describe("CLI: orchestrator-workflow validate-review-report", () => {
           warnings: [],
           note: STRUCTURAL_ONLY_NOTE,
         });
+      },
+    );
+
+    it.each(["file", "stdin"])(
+      "reads an input of exactly 262144 bytes from the %s and gives the verdict of its unpadded text",
+      (source) => {
+        const doc = stringifyYaml(validDoc());
+        const atLimit = `${doc}# ${"#".repeat(INPUT_LIMIT - Buffer.byteLength(doc) - 3)}\n`;
+        expect(Buffer.byteLength(atLimit)).toBe(INPUT_LIMIT);
+        const file = join(dir, "at-limit.yaml");
+        writeFileSync(file, atLimit);
+
+        const padded = run(
+          [source === "file" ? file : "-"],
+          source === "file" ? undefined : atLimit,
+        );
+        const unpadded = run([join(FIXTURES_DIR, "valid.yaml")]);
+        expect(padded.status).toBe(0);
+        expect(padded.stdout).toBe(unpadded.stdout);
+      },
+    );
+
+    // A nesting the parser cannot follow, inside the limit: a verdict, never
+    // a crash and never an unbounded wait.
+    it("ends with a documented verdict for a deeply nested input of exactly 262144 bytes", () => {
+      const deep = `x: ${"[".repeat(131_070)}`;
+      const atLimit = `${deep}${"#".repeat(INPUT_LIMIT - Buffer.byteLength(deep) - 1)}\n`;
+      expect(Buffer.byteLength(atLimit)).toBe(INPUT_LIMIT);
+      const file = join(dir, "deep.yaml");
+      writeFileSync(file, atLimit);
+      const started = Date.now();
+      const result = run([file]);
+      expect(result.signal).toBeNull();
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("expected valid YAML");
+      expect(Date.now() - started).toBeLessThan(10_000);
+    });
+
+    // Several MiB of the two shapes that made the old 8 MiB bound slow: the
+    // read refuses them, so no parser ever sees them.
+    it.each([
+      ["a deeply nested input", "x: " + "[".repeat(4 * 1024 * 1024)],
+      [
+        "a mapping with very many keys",
+        Array.from({ length: 300_000 }, (_, i) => `k${i}: v`).join("\n"),
+      ],
+    ] as const)(
+      "ends with the 256 KiB limit for %s of several MiB, in bounded time",
+      (shape, text) => {
+        expect(Buffer.byteLength(text)).toBeGreaterThan(2 * 1024 * 1024);
+        const file = join(dir, `huge-${shape.length}.yaml`);
+        writeFileSync(file, text);
+        const started = Date.now();
+        const result = run([file]);
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(
+          `${file} is over the read limit of ${INPUT_LIMIT} bytes (256 KiB)`,
+        );
+        // The bound is generous on purpose: an input inside the old 8 MiB is
+        // parsed, and this one is not read at all past the limit.
+        expect(Date.now() - started).toBeLessThan(10_000);
       },
     );
 

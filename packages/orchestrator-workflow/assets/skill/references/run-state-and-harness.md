@@ -338,13 +338,16 @@ unless `--force` is given.
 
 ### Checking a run
 
-`orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <dir>]` reads one
+`orchestrator-workflow run check [<run-dir>] [--format text|json] [--spec-repo <dir>] [--close]` reads one
 run directory and reports; it never writes and never authorizes anything. With
 no `<run-dir>` it follows the `.ai/run` pointer in the current directory, read
 strictly: the first non-empty line must be an absolute path that is its own
 real path (no symbolic link on the way, no `.` or `..` segment) and name a
 directory holding a regular `00-goal.md`, otherwise the pointer is unreadable
-input. Exit 0: no finding (warnings
+input. With `--close` it also reads `05-review-findings.md` and `06-handoff.md`
+and reports what keeps the run from being closed completely, which is the check
+the handoff step of [evidence and probes](evidence-and-probes.md) runs before
+it hands off. Exit 0: no finding (warnings
 allowed); 1: at least one finding; 2: usage error or unreadable input (no
 pointer, no such directory, an unreadable file). It checks the run files the
 mode requires (above) and the markers of `00-goal.md` against one grammar,
