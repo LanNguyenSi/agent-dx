@@ -1685,12 +1685,10 @@ function refspecMapsBranch(refspec, branch) {
 //    config has a setting that changes how the server certificate is checked
 //    (CERTIFICATE_CHECK_SETTINGS). A -c pair cannot override those: a key
 //    with a URL wins over the generic one, and a CA path has no neutral value.
-//    It also refuses checkout and merge in a repository with partial clone
-//    settings whose own config includes a file, or whose config or
-//    config.worktree is a symbolic link or lies in the worktree outside any
-//    ".git" folder. A fetch git starts while it writes files reads the config
-//    again, and each of these lets the commit being checked out or merged
-//    change what it reads there.
+//    It also refuses checkout and merge unless the repository has a layout
+//    whose git directory and config no commit can change (layoutRefusal). A
+//    fetch git starts while it writes files, and every later call, reads the
+//    config again.
 // 3. The listing is taken again right before every call that is not
 //    read-only (fetch, checkout, merge), and never reused across such a
 //    call: read-only calls share one listing until the next such call.
@@ -1714,6 +1712,10 @@ const GIT_HARDENING_CONFIG = [
   // a bare repository found by walking up from a folder that only looks like
   // a repository
   ["safe.bareRepository", "explicit"],
+  // git then refuses to write, from a commit, a name that HFS+ or NTFS reads
+  // as ".git"; the layout rule relies on it, and a repository could turn it off
+  ["core.protectHFS", "true"],
+  ["core.protectNTFS", "true"],
   // a program run on every status
   ["core.fsmonitor", "false"],
   // the hooks directory (post-checkout, post-merge, reference-transaction)
@@ -1737,8 +1739,7 @@ const GIT_HARDENING_CONFIG = [
 // line after branch.<name>.mergeOptions, so these win over both.
 // --no-stat: no summary after the merge, git-batch reads none. It needs the
 // changed blobs, which a partial clone fetches then, in a process that reads
-// the config again, after the merge has written its files: a tracked file the
-// config includes would apply without having been listed.
+// the config again, after the merge has written its files.
 const GIT_HARDENING_OPTIONS = new Map([["merge", ["--no-verify-signatures", "--no-stat"]]]);
 
 // Rewrites of the arguments after the subcommand. merge: every revision is
@@ -1832,57 +1833,156 @@ const CERTIFICATE_CHECK_SETTINGS = new Set([
 // lazy fetch while they do.
 const WORKTREE_WRITING_SUBCOMMANDS = new Set(["checkout", "merge"]);
 
-// A key, lowercased, that sets a repository up for partial clone. Each of the
-// three alone makes git fetch a missing object. A names-only listing shows no
-// value, so promisor=false counts too.
-function isPartialCloneKey(key) {
-  return (
-    key === "extensions.partialclone" ||
-    (key.startsWith("remote.") &&
-      (key.endsWith(".promisor") || key.endsWith(".partialclonefilter")))
-  );
-}
-
 // include.path and includeIf.<condition>.path, lowercased. The condition may
 // not hold: the listing does not say.
 function isIncludeKey(key) {
   return key === "include.path" || (key.startsWith("includeif.") && key.endsWith(".path"));
 }
 
-// The config and config.worktree git reads for the repository, whether they
-// exist or not. In a linked worktree the first lies in the common directory
-// and the second in the worktree's own git directory.
-function repositoryConfigFiles(repoPath) {
+// A submodule's git directory, with "/" as separator: below .git/modules, and
+// for a submodule of a linked worktree below .git/worktrees/<name>/modules.
+const SUBMODULE_GIT_DIR = /\/\.git\/(?:worktrees\/[^/]+\/)?modules\/./;
+
+function isSubmoduleGitDir(directory) {
+  return SUBMODULE_GIT_DIR.test(directory.split(path.sep).join("/"));
+}
+
+// The directory a pointer file (.git, commondir) names, walked from `base` one
+// segment at a time, as its name is on disk. Null when the file or a segment
+// is a symbolic link: git resolves a link without a word, and a commit can
+// move one. climbs: the path has ".." after a folder name, where a commit that
+// turns that folder into a link would change where the path leads.
+function pointedDirectory(base, file, prefix) {
+  if (fs.lstatSync(file).isSymbolicLink()) {
+    return null;
+  }
+  const target = fs.readFileSync(file, "utf8").slice(prefix.length).replace(/[\r\n]+$/, "");
+  const { root } = path.parse(target);
+  let current = root || base;
+  let named = false;
+  let climbs = false;
+  for (const segment of target.slice(root.length).split(path.sep === "\\" ? /[\\/]/ : "/")) {
+    if (segment === "" || segment === ".") {
+      continue;
+    }
+    if (segment === "..") {
+      climbs ||= named;
+    } else {
+      named = true;
+    }
+    // no link was followed to get here, so the parent by name is the parent
+    current = segment === ".." ? path.dirname(current) : path.join(current, segment);
+    if (fs.lstatSync(current).isSymbolicLink()) {
+      return null;
+    }
+  }
+  return { directory: fs.realpathSync.native(current), climbs };
+}
+
+// Whether the back pointer in a linked worktree's git directory names the .git
+// file that led there.
+function namesBack(gitDir, dotGit) {
+  try {
+    const named = fs.readFileSync(path.join(gitDir, "gitdir"), "utf8").replace(/[\r\n]+$/, "");
+    return fs.realpathSync.native(path.resolve(gitDir, named)) === fs.realpathSync.native(dotGit);
+  } catch {
+    // no back pointer, or one that names a folder that is gone
+    return false;
+  }
+}
+
+// The one rule for checkout and merge, for full and partial clones alike: they
+// run only where no commit can change the config git reads. Accepted are a
+// .git folder, a linked worktree and a submodule, each with its git directory
+// and common directory at or below a ".git" folder, which git never writes
+// from a commit, and reached without a symbolic link. A .git file may name
+// neither of the two inside the work tree. Returns why a repository
+// is refused and what to do about it, or null. No reason names a config value
+// or a URL of the repository.
+function layoutRefusal(repoPath, ownInclude) {
+  // the folder as it is on disk: the path to it may pass through a link
+  const root = fs.realpathSync.native(repoPath);
   // one directory per call, so a line break in a path cannot split it
-  const directory = (option) =>
-    path.resolve(repoPath, runGit(repoPath, ["rev-parse", option]).stdout.replace(/\n$/, ""));
-  return [
-    path.join(directory("--git-common-dir"), "config"),
-    path.join(directory("--absolute-git-dir"), "config.worktree")
-  ];
-}
-
-function hasLinkedConfig(repoPath) {
-  return repositoryConfigFiles(repoPath).some((file) =>
-    fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
-  );
-}
-
-// Whether a checkout or merge could write one of them as a file of the commit:
-// it lies in the worktree with no ".git" folder on the way, which git refuses
-// to write in any case of the letters. The native real path on both sides is
-// the name on disk, so a link or another spelling of a folder does not hide
-// the place. A path that cannot be resolved throws: no checkout or merge then.
-function hasConfigInWorktree(repoPath) {
-  const toplevel = runGit(repoPath, ["rev-parse", "--show-toplevel"]).stdout.replace(/\n$/, "");
-  const worktree = path.join(fs.realpathSync.native(toplevel), path.sep);
-  return repositoryConfigFiles(repoPath).some((file) => {
-    const real = path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
-    return (
-      real.startsWith(worktree) &&
-      !real.slice(worktree.length).split(path.sep).some((part) => part.toLowerCase() === ".git")
+  const ask = (option) =>
+    fs.realpathSync.native(
+      path.resolve(root, runGit(repoPath, ["rev-parse", option]).stdout.replace(/\n$/, ""))
     );
-  });
+  const lstat = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
+
+  if (ask("--show-toplevel") !== root) {
+    return "git uses another work tree than the scanned folder; remove that setting from its config";
+  }
+  const dotGit = path.join(root, ".git");
+  const entry = fs.lstatSync(dotGit);
+  if (entry.isSymbolicLink()) {
+    return "its .git is a symbolic link; put the git directory itself in its place";
+  }
+  const pointerFile = !entry.isDirectory();
+  const gitPointer = pointerFile ? pointedDirectory(root, dotGit, "gitdir: ") : { directory: dotGit };
+  if (gitPointer === null) {
+    return "its .git file reaches the git directory through a symbolic link; write the real path into the file";
+  }
+  if (gitPointer.climbs) {
+    return "its .git file goes back up with .. after a folder name; write the real path into the file";
+  }
+  const gitDir = gitPointer.directory;
+  const commonFile = path.join(gitDir, "commondir");
+  const commonPointer = lstat(commonFile) ? pointedDirectory(gitDir, commonFile, "") : { directory: gitDir };
+  if (commonPointer === null) {
+    return "its commondir file reaches the common directory through a symbolic link; write the real path into the file";
+  }
+  if (commonPointer.climbs) {
+    return "its commondir file goes back up with .. after a folder name; write the real path into the file";
+  }
+  const commonDir = commonPointer.directory;
+  // what was read here has to be what git reads
+  if (ask("--absolute-git-dir") !== gitDir || ask("--git-common-dir") !== commonDir) {
+    return "git reads another git directory than its .git and commondir files name; check those two files";
+  }
+
+  // before the shapes: a ".git" folder above the work tree says nothing about
+  // what a commit can write below it
+  const worktree = path.join(root, path.sep);
+  const inWorktree = (directory) => path.join(directory, path.sep).startsWith(worktree);
+  if (pointerFile && (inWorktree(gitDir) || inWorktree(commonDir))) {
+    return "its .git file leads to a git directory or common directory inside its work tree, where a commit can write; move the git directory out of the work tree";
+  }
+
+  if (!pointerFile) {
+    if (commonDir !== gitDir) {
+      return "its .git folder has a commondir file that names another folder; remove that file";
+    }
+  } else if (commonDir !== gitDir) {
+    // a linked worktree
+    if (path.dirname(gitDir) !== path.join(commonDir, "worktrees")) {
+      return "its git directory does not lie in the worktrees folder of its common directory; add the worktree again with git worktree add";
+    }
+    if (path.basename(commonDir) !== ".git" && !isSubmoduleGitDir(commonDir)) {
+      return (
+        "its common directory is neither a .git folder nor the git directory of a submodule, " +
+        "as for a worktree of a bare repository; add the worktree from a clone with a .git folder"
+      );
+    }
+    if (!namesBack(gitDir, dotGit)) {
+      return "its git directory does not name its .git file back; run git worktree repair in it";
+    }
+  } else if (!isSubmoduleGitDir(gitDir)) {
+    return (
+      "its git directory is neither its .git folder nor below a .git/modules folder, " +
+      "as after --separate-git-dir; move the git directory back to .git"
+    );
+  }
+
+  if (!lstat(path.join(commonDir, "config"))?.isFile()) {
+    return "its config is a symbolic link or not a regular file; replace it with a regular file";
+  }
+  if (lstat(path.join(gitDir, "config.worktree"))?.isFile() === false) {
+    return "its config.worktree is a symbolic link or not a regular file; replace it with a regular file or remove it";
+  }
+  if (ownInclude) {
+    return 'its own config includes a file; remove the include, or move it to your global git config, for one folder with includeIf "gitdir:<folder>/"';
+  }
+  return null;
 }
 
 const NUL_BYTE = 0;
@@ -1901,7 +2001,6 @@ const DOT_BYTE = 0x2e;
 function parseHookListing(raw, refuse, repoPath, subcommand) {
   const fetching = FETCHING_SUBCOMMANDS.has(subcommand);
   const names = new Set();
-  let partialClone = false;
   let ownInclude = false;
   let offset = 0;
   const field = () => {
@@ -1923,7 +2022,6 @@ function parseHookListing(raw, refuse, repoPath, subcommand) {
     const key = field();
     // latin1 maps every byte to one character: safe for the ASCII tests here
     const section = key.toString("latin1").toLowerCase();
-    partialClone ||= isPartialCloneKey(section);
     ownInclude ||= isIncludeKey(section) && !OPERATOR_CONFIG_SCOPES.has(scope);
     if (section.startsWith("hook.")) {
       const rest = key.subarray("hook.".length);
@@ -1957,27 +2055,10 @@ function parseHookListing(raw, refuse, repoPath, subcommand) {
       }
     }
   }
-  if (WORKTREE_WRITING_SUBCOMMANDS.has(subcommand) && partialClone) {
-    // Neither message names a key or a value: both can hold a URL.
-    const risk =
-      "a fetch git starts during a checkout or merge could apply settings that arrived with the new commit";
-    if (ownInclude) {
-      throw refuse(
-        `its config has partial clone settings and its own config includes a file, so ${risk}; ` +
-          'remove the include, or move it to your global git config, for one folder with includeIf "gitdir:<folder>/"'
-      );
-    }
-    if (hasLinkedConfig(repoPath)) {
-      throw refuse(
-        `its config has partial clone settings and its config or config.worktree is a symbolic link, so ${risk}; ` +
-          "replace the link with a regular file"
-      );
-    }
-    if (hasConfigInWorktree(repoPath)) {
-      throw refuse(
-        `its config has partial clone settings and its config or config.worktree lies inside the worktree, so ${risk}; ` +
-          "move the git directory that holds it out of the worktree"
-      );
+  if (WORKTREE_WRITING_SUBCOMMANDS.has(subcommand)) {
+    const reason = layoutRefusal(repoPath, ownInclude);
+    if (reason) {
+      throw refuse(`checkout and merge need a git directory and config that no commit can change, and ${reason}`);
     }
   }
   return [...names].sort();
