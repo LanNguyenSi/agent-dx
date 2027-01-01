@@ -477,6 +477,36 @@ describe("init: the token and the settings", () => {
     expect(tree(dir)).not.toEqual([]);
   });
 
+  // A token with a format character: the printed line escapes it, and a text
+  // masked earlier holds "?" in its place.
+  it.each([
+    ["as it is", "ghp_abc\u200bDEF"],
+    ["masked", "ghp_abc?DEF"],
+  ])(
+    "a report that holds such a token %s is withheld",
+    async (_label, seen) => {
+      const dir = scratch();
+      const seams: InitSeams = {
+        readEnforcement: () => Promise.resolve("enforced"),
+        install: (options) => {
+          const outcome = runInit(options);
+          if (!outcome.ok) return outcome;
+          return {
+            ok: true,
+            report: { ...outcome.report, warnings: [`seen ${seen}`] },
+          };
+        },
+      };
+      const result = await runInitCommand(
+        { harness: "claude", targetDir: dir, ...HOST },
+        { GITHUB_TOKEN: "ghp_abc\u200bDEF" },
+        seams,
+      );
+      expect([result.exitCode, result.stdout]).toEqual([2, ""]);
+      expect(result.stderr).toContain("output_withheld");
+    },
+  );
+
   it.each(ENFORCEMENT_STATES.map((state) => [state] as const))(
     "host says %s: no settings file is written and no value for approval is proposed",
     async (state) => {

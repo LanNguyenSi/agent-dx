@@ -20,7 +20,6 @@
  */
 import {
   buildHost,
-  holdsToken,
   readHostTimeout,
   readToken,
   TOKEN_VARIABLE,
@@ -32,6 +31,7 @@ import {
 } from "../host/index.js";
 import { DEFAULT_SPECS_ROOT } from "../formats/index.js";
 import { reportLine } from "../gate-version.js";
+import { runHoldsToken } from "../terminal-text.js";
 import { specsRootAt } from "../lint/git/config.js";
 import { resolveRef } from "../lint/git/index.js";
 import { checkApproval } from "./check.js";
@@ -81,6 +81,9 @@ export interface ApproveCheckSeams {
 /** The number of a pull request: digits without a sign, 1 or more, in the safe range. */
 const PULL_NUMBER_RE = /^[1-9][0-9]{0,14}$/;
 
+/** A run, and the report behind its stdout, for the token check. */
+type Reported = ApproveCheckRun & { report?: object };
+
 function refusal(message: string): ApproveCheckRun {
   return {
     exitCode: 2,
@@ -128,7 +131,7 @@ async function attempt(
   token: string,
   seams: ApproveCheckSeams,
   env: Readonly<Record<string, string | undefined>>,
-): Promise<ApproveCheckRun> {
+): Promise<Reported> {
   if ((args.unknownArguments ?? 0) > 0) {
     // What was not understood is not repeated: an argument given by mistake
     // may be a secret.
@@ -191,19 +194,21 @@ async function attempt(
     exitCode: result.report.approved === true ? 0 : 1,
     stdout: reportLine(result.report),
     stderr: "",
+    report: result.report,
   };
 }
 
 /**
- * `run`, unless one of its outputs holds the token (see `holdsToken` in
- * `src/cli-host.ts`): then nothing of the run is passed on and the exit
- * code is 2. No path of the verb is known to put the token into an output;
+ * `run`, unless one of its outputs or its report holds the token (see
+ * `runHoldsToken` in `src/terminal-text.ts`): then nothing of the run is
+ * passed on and the exit code is 2. No path of the verb is known to put the token into an output;
  * this is the last check before anything is written.
  */
-function withoutToken(run: ApproveCheckRun, token: string): ApproveCheckRun {
-  if (!holdsToken(run.stdout, token) && !holdsToken(run.stderr, token)) {
-    return run;
-  }
+function withoutToken(
+  { report, ...run }: Reported,
+  token: string,
+): ApproveCheckRun {
+  if (!runHoldsToken(run, report, token)) return run;
   return refusal(
     "an output held the token and was withheld; nothing is reported",
   );
@@ -222,7 +227,7 @@ export async function runApproveCheck(
   },
 ): Promise<ApproveCheckRun> {
   const token = readToken(env);
-  let run: ApproveCheckRun;
+  let run: Reported;
   try {
     run = await attempt(args, token, seams, env);
   } catch (err) {

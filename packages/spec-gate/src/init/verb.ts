@@ -16,13 +16,9 @@
  * No path writes `.spec-gate/config.yaml`: the proposal is a field of the
  * report, and the settings stay a person's change.
  */
-import {
-  holdsToken,
-  readHostTimeout,
-  readToken,
-  TOKEN_VARIABLE,
-} from "../cli-host.js";
+import { readHostTimeout, readToken, TOKEN_VARIABLE } from "../cli-host.js";
 import { reportLine } from "../gate-version.js";
+import { runHoldsToken } from "../terminal-text.js";
 import {
   ENFORCEMENT_STATES,
   readBranchReviewEnforcement,
@@ -85,26 +81,34 @@ function install(
   args: InitArgs,
   seams: InitSeams,
   proposal?: InitProposal,
-): InitRun {
+): Installed {
   const result = seams.install({
     harness: args.harness,
     ...(args.targetDir !== undefined ? { targetDir: args.targetDir } : {}),
     ...(args.force === true ? { force: true } : {}),
     ...(args.agentsMd === true ? { agentsMd: true } : {}),
   });
-  if (!result.ok) return refusal(result.code, result.message);
+  if (!result.ok) return { run: refusal(result.code, result.message) };
+  const report =
+    proposal === undefined ? result.report : { ...result.report, proposal };
   return {
-    exitCode: result.report.ok ? 0 : 1,
-    stdout: reportLine(
-      proposal === undefined ? result.report : { ...result.report, proposal },
-    ),
-    stderr: "",
+    run: {
+      exitCode: result.report.ok ? 0 : 1,
+      stdout: reportLine(report),
+      stderr: "",
+    },
+    report,
   };
 }
 
-/** A run, and whether it reached the install: before the install nothing is written. */
-interface Attempt {
+/** A run, and the report behind its stdout, for the token check. */
+interface Installed {
   run: InitRun;
+  report?: object;
+}
+
+/** A run, and whether it reached the install: before the install nothing is written. */
+interface Attempt extends Installed {
   installed: boolean;
 }
 
@@ -174,21 +178,19 @@ async function withProposal(
     );
   }
   return {
-    run: install(args, seams, proposalFor(args.branch, state)),
+    ...install(args, seams, proposalFor(args.branch, state)),
     installed: true,
   };
 }
 
 /**
- * The run of `attempt`, unless one of its outputs holds the token (see
- * `holdsToken` in `src/cli-host.ts`): then nothing of the run is passed on
+ * The run of `attempt`, unless one of its outputs or its report holds the
+ * token (see `runHoldsToken` in `src/terminal-text.ts`): then nothing of the run is passed on
  * and the exit code is 2. The line says whether the install was reached.
  */
 function withoutToken(attempt: Attempt, token: string): InitRun {
-  const { run } = attempt;
-  if (!holdsToken(run.stdout, token) && !holdsToken(run.stderr, token)) {
-    return run;
-  }
+  const { run, report } = attempt;
+  if (!runHoldsToken(run, report, token)) return run;
   return refusal(
     "output_withheld",
     attempt.installed
@@ -212,7 +214,7 @@ export async function runInitCommand(
     args.apiUrl !== undefined;
   // Without a host flag the run is the install alone: no token is read and
   // no host is asked.
-  if (!asksHost) return install(args, seams);
+  if (!asksHost) return install(args, seams).run;
   const token = readToken(env);
   return withoutToken(await withProposal(args, token, env, seams), token);
 }

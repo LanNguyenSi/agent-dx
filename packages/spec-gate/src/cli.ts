@@ -51,6 +51,7 @@ import {
  * character of it, newline and tab aside, is written as itself.
  */
 function writeErr(text: string): void {
+  // eslint-disable-next-line no-restricted-syntax -- the one writer
   process.stderr.write(escapeMessage(text));
 }
 

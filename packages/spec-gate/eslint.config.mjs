@@ -1,6 +1,17 @@
 import js from "@eslint/js";
 import tsParser from "@typescript-eslint/parser";
 
+// Every byte to stderr goes through the one writer in src/cli.ts, which
+// escapes the text, so no other code of src may reach `process.stderr`.
+const STDERR_MESSAGE =
+  "write to stderr through writeErr in src/cli.ts, which escapes the text";
+const STDERR_SELECTORS = [
+  "MemberExpression[object.name='process'][property.name='stderr']",
+  "MemberExpression[object.name='process'][property.value='stderr']",
+  "VariableDeclarator[init.name='process'] > ObjectPattern > Property[key.name='stderr']",
+  "ImportDeclaration[source.value=/^(node:)?process$/] > ImportSpecifier[imported.name='stderr']",
+].map((selector) => ({ selector, message: STDERR_MESSAGE }));
+
 export default [
   {
     ignores: ["dist/**", "test/fixtures/**", ".tmp-cli-*/**"],
@@ -19,6 +30,12 @@ export default [
       // produce false positives here (the standard typescript-eslint
       // guidance: https://typescript-eslint.io/getting-started#-no-undef).
       "no-undef": "off",
+    },
+  },
+  {
+    files: ["src/**/*.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", ...STDERR_SELECTORS],
     },
   },
   {
@@ -41,8 +58,11 @@ export default [
       ],
       // The import-path rule above sees only static imports: close the
       // dynamic spellings (`import("../state/x")`, `require("../state/x")`).
+      // This replaces the options of the block above for these files, so the
+      // stderr selectors are named again.
       "no-restricted-syntax": [
         "error",
+        ...STDERR_SELECTORS,
         {
           selector:
             "ImportExpression[source.type='Literal'][source.value=/(^|\\/)state(\\/|$)/]",

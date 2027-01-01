@@ -256,7 +256,8 @@ check-ref-format --branch` accepts and must not start with `-`, and it is
 refused before anything is fetched; see [Integration branch other than
 main](#integration-branch-other-than-main)), `--author <name>` (the
 author recorded on the body section), `--attach <path>` (record a local
-attachment by name, hash, size and type, repeatable; the file is never copied),
+attachment by name, hash, size and type, repeatable; the file is never copied;
+see the limits below),
 `--no-raw` (do not write `ticket.md` and record `raw: false`) and `--check`
 (compare the file with the recorded source: exit 0 when unchanged, 1 on drift, 2
 on an error; it writes nothing and does not fetch, so it has no commit to read
@@ -275,6 +276,13 @@ over to the new spec ID once the command set it needs has merged: a fresh
 `source/` with the new refs, the translation files copied, and in `spec.md`
 only the `id`, `base_commit` and `commands_ref` lines changed (see
 [formats.md](formats.md#carrying-a-greenfield-spec-over)).
+
+The source must be a regular file at the name itself, not a link, of at most
+4 MiB (4194304 bytes), also with `--check`; a larger one is refused with
+`source-too-large` and nothing is written. An attachment that is a link is
+followed, because you name it. It must be a regular file (a FIFO, a device or a
+directory is refused at once) of at most 256 MiB (268435456 bytes); a larger
+one is refused with `attachment-too-large`.
 
 The root is read from the commit the intake fetches, so the intake contacts the
 remote before a refusal that depends on the spec directory (`source-exists`,

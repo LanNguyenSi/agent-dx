@@ -33,6 +33,7 @@
  * before the first byte is written, and a write that fails half way is
  * removed again.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -103,35 +104,43 @@ function attachmentType(filePath: string): string {
   return TYPE_BY_EXTENSION[ext] ?? UNKNOWN_ATTACHMENT_TYPE;
 }
 
-/** The source must be a regular file: a symlink or a directory is an error. */
+/**
+ * The bytes of the source: one hardened read, so a link at the name is never
+ * followed, and the type, the size and the content come from one descriptor.
+ * The name is looked at again only to word a refusal.
+ */
 function readSourceFile(sourcePath: string): Buffer {
   const shown = JSON.stringify(sourcePath);
-  let stat: fs.Stats;
+  const read = readHardenedFile(sourcePath, MAX_FILE_BYTES);
+  if (read.ok) return read.bytes;
+  if (read.reason === "too-large") {
+    throw new IntakeError(
+      "source-too-large",
+      `${shown} is ${read.size} bytes, the limit is ${MAX_FILE_BYTES}`,
+    );
+  }
+  let link: boolean;
   try {
-    stat = fs.lstatSync(sourcePath);
+    link = fs.lstatSync(sourcePath).isSymbolicLink();
   } catch {
     throw new IntakeError("source-missing", `${shown} does not exist`);
   }
-  if (stat.isSymbolicLink()) {
+  if (read.reason === "not-regular") {
     throw new IntakeError(
       "source-not-a-file",
-      `${shown} is a symlink; a regular file is required`,
+      link
+        ? `${shown} is a symlink; a regular file is required`
+        : `${shown} is not a regular file`,
     );
   }
-  if (!stat.isFile()) {
-    throw new IntakeError(
-      "source-not-a-file",
-      `${shown} is not a regular file`,
-    );
+  // A file that appeared after the open found none reads as missing too.
+  if (read.reason === "missing") {
+    throw new IntakeError("source-missing", `${shown} does not exist`);
   }
-  try {
-    return fs.readFileSync(sourcePath);
-  } catch (err) {
-    throw new IntakeError(
-      "source-unreadable",
-      `${shown} cannot be read (${errnoCode(err)})`,
-    );
-  }
+  throw new IntakeError(
+    "source-unreadable",
+    `${shown} cannot be read (${errnoCode(read.error)})`,
+  );
 }
 
 /** True when something (also a dangling symlink) is at `p`. */
@@ -144,33 +153,66 @@ function pathTaken(p: string): boolean {
   }
 }
 
-/** An attachment is never copied; only its name, hash, size and type are recorded. */
-function collectAttachments(paths: readonly string[]): SourceAttachment[] {
-  return paths.map((p) => {
-    let bytes: Buffer;
-    try {
-      const stat = fs.statSync(p);
-      if (!stat.isFile()) {
-        throw new IntakeError(
-          "attachment-missing",
-          `attachment ${JSON.stringify(p)} is not a regular file`,
-        );
-      }
-      bytes = fs.readFileSync(p);
-    } catch (err) {
-      if (err instanceof IntakeError) throw err;
+/** The largest attachment that is recorded. */
+export const MAX_ATTACHMENT_BYTES = 256 * 1024 * 1024;
+
+const ATTACHMENT_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * Hash and size of one attachment. A link is followed, because the operator
+ * names the file. The file is opened once, with `O_NONBLOCK` so that a FIFO
+ * cannot block the open, and has to be a regular file by its descriptor. It
+ * is read in chunks through that descriptor, and the limit counts the bytes
+ * that arrive, whatever size the file reports.
+ */
+function hashAttachment(filePath: string): { sha256: string; size: number } {
+  const shown = JSON.stringify(filePath);
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(
+      filePath,
+      fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0),
+    );
+    if (!fs.fstatSync(fd).isFile()) {
       throw new IntakeError(
         "attachment-missing",
-        `attachment ${JSON.stringify(p)} cannot be read (${errnoCode(err)})`,
+        `attachment ${shown} is not a regular file`,
       );
     }
-    return {
-      name: path.basename(p),
-      sha256: sha256Hex(bytes),
-      size: bytes.length,
-      type: attachmentType(p),
-    };
-  });
+    const hash = createHash("sha256");
+    const chunk = Buffer.alloc(ATTACHMENT_CHUNK_BYTES);
+    let size = 0;
+    for (;;) {
+      const n = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (n === 0) break;
+      size += n;
+      if (size > MAX_ATTACHMENT_BYTES) {
+        throw new IntakeError(
+          "attachment-too-large",
+          `attachment ${shown} is over the limit of ${MAX_ATTACHMENT_BYTES} bytes (256 MiB)`,
+        );
+      }
+      hash.update(chunk.subarray(0, n));
+    }
+    return { sha256: hash.digest("hex"), size };
+  } catch (err) {
+    if (err instanceof IntakeError) throw err;
+    throw new IntakeError(
+      "attachment-missing",
+      `attachment ${shown} cannot be read (${errnoCode(err)})`,
+    );
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/** An attachment is never copied; only its name, hash, size and type are recorded. */
+function collectAttachments(paths: readonly string[]): SourceAttachment[] {
+  return paths.map((p) => ({
+    name: path.basename(p),
+    ...hashAttachment(p),
+    type: attachmentType(p),
+  }));
 }
 
 /**
