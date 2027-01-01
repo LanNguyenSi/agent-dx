@@ -87,12 +87,15 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
     // translator of 0.10.0 reports 0.3.0, the release whose text it repeats.
     // The skill of 0.10.0 rewrote its steps, so a 0.10.0 SKILL.md first
     // rendered at 0.10.0; with the skill changed again since, that file is
-    // outdated too and reports 0.10.0 rather than the shared 0.3.0.
-    ["0.1.2", "0.1.2"],
-    ["0.10.0", "0.3.0"],
+    // outdated too and reports 0.10.0 rather than the shared 0.3.0. The
+    // cold-reader of 0.10.0 repeats the text first rendered at 0.6.0, and so
+    // does that of 0.11.0. Columns: release, SKILL.md, cold-reader, the rest.
+    ["0.1.2", "0.1.2", "0.1.2", "0.1.2"],
+    ["0.10.0", "0.10.0", "0.6.0", "0.3.0"],
+    ["0.11.0", "0.11.0", "0.6.0", "0.11.0"],
   ] as const)(
-    "%s: only the files that changed since are outdated, from %s",
-    (version, from) => {
+    "%s: only the files that changed since are outdated, SKILL.md from %s, the cold-reader from %s, the rest from %s",
+    (version, skill, coldReader, rest) => {
       const dir = scratch();
       installOld(dir, version, harness);
       const stale = changedSince(version, harness);
@@ -106,10 +109,11 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
                 path: p,
                 harness,
                 status: "outdated",
-                from_version:
-                  version === "0.10.0" && p.endsWith("/SKILL.md")
-                    ? "0.10.0"
-                    : from,
+                from_version: p.endsWith("/SKILL.md")
+                  ? skill
+                  : p.includes("cold-reader")
+                    ? coldReader
+                    : rest,
               }
             : { path: p, harness, status: "unchanged" },
         ),

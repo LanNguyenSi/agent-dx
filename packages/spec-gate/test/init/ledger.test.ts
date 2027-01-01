@@ -82,7 +82,9 @@ describe("the shipped ledger", { timeout: 60_000 }, () => {
     expect(entries.at(-1)!.sections).toEqual({
       "AGENTS.md": sha256Hex(loadAssets(ASSETS).section!),
     });
-    for (const entry of entries.slice(0, -1)) {
+    // The two entries that record the section are the released 0.11.0 and
+    // the last one.
+    for (const entry of entries.slice(0, -2)) {
       expect(entry.sections, entry.version).toBeUndefined();
     }
   });
@@ -118,6 +120,7 @@ describe("the shipped ledger", { timeout: 60_000 }, () => {
       "0.8.0",
       "0.10.0",
       "0.11.0",
+      "0.13.0",
     ]);
   });
 
@@ -152,7 +155,8 @@ describe("the generator script", { timeout: 120_000 }, () => {
       ["0.6.0", oldAssetsDir("0.6.0")],
       ["0.8.0", oldAssetsDir("0.8.0")],
       ["0.10.0", oldAssetsDir("0.10.0")],
-      ["0.11.0", ASSETS],
+      ["0.11.0", oldAssetsDir("0.11.0")],
+      ["0.13.0", ASSETS],
     ] as const) {
       const r = await run([
         "--version",
@@ -409,7 +413,7 @@ describe("the generator script", { timeout: 120_000 }, () => {
     fs.writeFileSync(file, JSON.stringify(ledger));
     const r = await run(["--version", next, "--file", file]);
     expect(r.code).toBe(0);
-    expect(shipped().entries.at(-1)!.version).toBe("0.11.0");
+    expect(shipped().entries.at(-1)!.version).toBe("0.13.0");
     const written = parseLedger(fs.readFileSync(file, "utf8"));
     expect(written.entries.map((e) => e.version)).toEqual([
       "0.1.0",
@@ -419,6 +423,7 @@ describe("the generator script", { timeout: 120_000 }, () => {
       "0.6.0",
       "0.8.0",
       "0.10.0",
+      "0.11.0",
       next,
     ]);
   });
@@ -442,7 +447,7 @@ describe("the generator script", { timeout: 120_000 }, () => {
     const file = path.join(scratch(), "ledger.json");
     const text = fs.readFileSync(packagedLedgerFile(), "utf8");
     fs.writeFileSync(file, text);
-    const r = await run(["--version", "0.11.0", "--file", file]);
+    const r = await run(["--version", "0.13.0", "--file", file]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("already holds");
     expect(fs.readFileSync(file, "utf8")).toBe(text);

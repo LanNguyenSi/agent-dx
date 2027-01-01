@@ -1,8 +1,9 @@
 /**
- * The assets of seven earlier releases of the package, kept under
+ * The assets of eight earlier releases of the package, kept under
  * `test/init/history/<version>/` as they were released, so the ledger can be
  * checked against files an older `init` really wrote. 0.1.1 rendered what
- * 0.1.0 did and 0.7.0 what 0.6.0 did; neither has a copy.
+ * 0.1.0 did, 0.7.0 what 0.6.0 did and 0.12.0 what 0.11.0 did; none of the three
+ * has a copy.
  */
 import path from "node:path";
 import { expect } from "vitest";
@@ -20,6 +21,7 @@ export const OLD_VERSIONS = [
   "0.6.0",
   "0.8.0",
   "0.10.0",
+  "0.11.0",
 ] as const;
 export type OldVersion = (typeof OLD_VERSIONS)[number];
 

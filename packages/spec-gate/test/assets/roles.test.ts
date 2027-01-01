@@ -1182,6 +1182,33 @@ describe("the cold-reader duties", () => {
     expect(text).toContain("Set `independent: false`");
   });
 
+  it.each([
+    "Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and `source/`, and in the delta step also `review/coldread.md` and `review/history/coldread.r<n>.md`.",
+    "Every other file of a spec directory is closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in the directory of another spec; a source directory that shares a name with one of these, such as `src/review/`, is not closed.",
+    "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
+    "Such a search leaves out every closed file, `review/`, `discovery.md` and `drafts/` of a spec directory among them.",
+    "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
+    "A blind read that opened a closed file, or whose search or glob took one in, records `independent: false` in every case, also when nothing from that file was printed.",
+    "`independent: true` also needs a read that kept to the files open to it.",
+  ])("the role, step [6] and the roles doc say: %s", (sentence) => {
+    for (const text of [
+      read(roleFile("cold-reader")),
+      read(SKILL)
+        .split(/^### /m)
+        .find((p) => p.startsWith("[6]")) ?? "",
+      read(ROLES_DOC),
+    ]) {
+      expect(text.replace(/\s+/g, " ")).toContain(sentence);
+    }
+  });
+
+  it("the Independence section holds the value for a search of a closed file", () => {
+    const sec = section(read(roleFile("cold-reader")), "Independence") ?? "";
+    expect(sec.replace(/\s+/g, " ")).toContain(
+      "records `independent: false` in every case, also when nothing from that file was printed.",
+    );
+  });
+
   it("the cold-reader does not open the discovery record or the drafts", () => {
     const text = read(roleFile("cold-reader")).replace(/\s+/g, " ");
     expect(text).toContain(
