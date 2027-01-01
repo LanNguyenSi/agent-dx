@@ -19,6 +19,16 @@ npm i -D @lannguyensi/spec-gate   # then: npx spec-gate --help
 Every JSON report line ends with `gate_version`, the version of the spec-gate
 that wrote it.
 
+Text from a repository does not reach the terminal or a log as itself. In a
+report line, DEL, the C1 controls, format characters (bidi controls,
+zero-width characters, the byte order mark, tags) and the line and paragraph
+separators stand as `\uXXXX` escapes, as the C0 controls do in any JSON;
+parsing the line gives the exact values. On stderr, and in the text lines the
+verbs print on stdout, the same characters and every C0 control except newline
+and tab are written as `\u{XX}`. A newline inside a quoted value therefore
+still starts a new line there. The `export` briefing and the files the intake
+writes are data and are not escaped.
+
 ## The git calls of every verb
 
 Every verb that starts git (`intake file`, `intake github`, `digest`, `lint`,

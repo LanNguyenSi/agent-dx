@@ -19,9 +19,12 @@ import {
   splitSourceLines,
   type SourceLineKind,
 } from "../formats/index.js";
-import { reportJson } from "../gate-version.js";
+import { reportLine } from "../gate-version.js";
+import { escapeTerminal } from "../terminal-text.js";
 import { readSpecFile, specDirState } from "../lint/files.js";
 import { parseSourceMeta } from "../lint/meta.js";
+
+export { escapeTerminal };
 
 export const SOURCE_LINES_REPORT_FORMAT = "spec-gate-source-lines/1";
 
@@ -120,36 +123,13 @@ export function sourceLinesSpecDir(specDir: string): SourceLinesResult {
   };
 }
 
-/** Control, format, line and paragraph separator characters: none is printed as is. */
-const UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-
 /**
- * The text with every control character (C0, DEL, C1), format character
- * (bidi controls, zero-width characters, the byte order mark, tags) and
- * line or paragraph separator written as `\u{XX}`. A backslash is left as
- * it is: use `--json` for the exact text.
- */
-export function escapeTerminal(text: string): string {
-  return text.replace(
-    UNSAFE_RE,
-    (c) => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`,
-  );
-}
-
-/**
- * The report as one JSON line (`gate_version` last), with every character
- * `escapeTerminal` names written as a `\uXXXX` escape inside its strings.
- * JSON itself escapes C0 only, so a bidi control of the ticket would reach
- * the terminal as it is. The round trip through `JSON.parse` is unchanged.
+ * The report as one JSON line (`gate_version` last), escaped as every report
+ * line is: a bidi control of the ticket does not reach the terminal as it is,
+ * and the round trip through `JSON.parse` is unchanged.
  */
 export function sourceLinesJson(report: SourceLinesReport): string {
-  const body = reportJson(report).replace(UNSAFE_RE, (c) =>
-    Array.from(
-      { length: c.length },
-      (_, k) => `\\u${c.charCodeAt(k).toString(16).padStart(4, "0")}`,
-    ).join(""),
-  );
-  return `${body}\n`;
+  return reportLine(report);
 }
 
 /** One line per unit: id, position, file line, kind and text, tab separated. */

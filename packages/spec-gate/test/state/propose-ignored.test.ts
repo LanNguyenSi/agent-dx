@@ -242,14 +242,21 @@ describe("checkIgnore", { timeout: 60_000 }, () => {
     ).toBe("an ignore rule");
   });
 
-  it("keeps a TAB inside the pattern: only the last TAB ends the rule", async () => {
+  it.each([
+    ["a TAB, only the last TAB ending the rule", "\t", "?"],
+    [
+      "a C1 control, a bidi override and a line separator",
+      "\u009b\u202e\u2028",
+      "???",
+    ],
+  ])("masks in the pattern %s", async (_n, inside, shown) => {
     const { repo } = await draftRepo();
-    await repo.commit({ ".gitignore": "bindings.lo[g\t]\n" }, "ignore");
+    await repo.commit({ ".gitignore": `bindings.lo[g${inside}]\n` }, "ignore");
     expect(checkIgnore(repo.dir, LOG_PATH)).toEqual({
       ignored: true,
       source: ".gitignore",
       line: 1,
-      pattern: "bindings.lo[g?]",
+      pattern: `bindings.lo[g${shown}]`,
     });
   });
 

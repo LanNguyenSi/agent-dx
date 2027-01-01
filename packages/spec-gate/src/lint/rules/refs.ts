@@ -12,6 +12,7 @@
  * commit", never "the commit exists" and never "reachable from HEAD".
  */
 import { parseCommandSet, type TestPlanRow } from "../../formats/index.js";
+import { maskUnsafe } from "../../terminal-text.js";
 import { META_COMMIT_FIELDS } from "../meta.js";
 import {
   LintGitError,
@@ -119,12 +120,6 @@ function ancestryCheck(
   });
 }
 
-/** The printable form of a path from git: control characters become `?`. */
-function printable(p: string): string {
-  // eslint-disable-next-line no-control-regex
-  return p.replace(/[\u0000-\u001f\u007f]/g, "?");
-}
-
 /**
  * A path name as a case- and normalisation-insensitive file system sees it:
  * Unicode NFC, then upper case, so that a letter with a special lower-case
@@ -153,7 +148,7 @@ export const checkSpecChangesConfig = guarded(
     changedPaths(git.repo, git.diffBase, git.head)
       .filter(underSpecGate)
       .map((p) => ({
-        file: `repo:${printable(p)}`,
+        file: `repo:${maskUnsafe(p)}`,
         path: "$",
         code: "spec-changes-config",
         message: `the spec change touches ${SPEC_GATE_DIR}/; a change there is a pull request of its own and a spec pull request that makes one is never approved`,

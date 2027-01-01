@@ -376,18 +376,20 @@ describe("spec-changes-config", () => {
   gitCase(
     "spec-changes-config",
     "fail",
-    "a path with a control character prints with a question mark",
+    "a path with a control or format character prints with question marks",
     async () => {
       const { repo, c1 } = await plainHistory();
       await repo.commit(
         {
           ".spec-gate/odd\nname.txt": "x\n",
+          ".spec-gate/odd\u009b\u202ename.txt": "x\n",
           ...specFiles({ base: c1, ref: c1 }),
         },
         "odd name",
       );
       const report = lintIn(repo, DEFAULT);
       expect(ofRule(report, "spec-changes-config").map((f) => f.file)).toEqual([
+        "repo:.spec-gate/odd??name.txt",
         "repo:.spec-gate/odd?name.txt",
       ]);
       return report;

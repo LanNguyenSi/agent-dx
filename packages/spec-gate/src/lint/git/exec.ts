@@ -16,6 +16,7 @@ import {
   defaultGitTimeoutMs,
 } from "../../git/timeout.js";
 import { isRepoPath } from "../../git/repo-path.js";
+import { maskUnsafe } from "../../terminal-text.js";
 import {
   MAX_OUTPUT_BYTES,
   ProcessFailure,
@@ -130,10 +131,9 @@ export type IgnoreVerdict =
 
 const IGNORE_TEXT_MAX = 200;
 
-/** Text from git for a message: control characters become `?`, the length is capped. */
+/** Text from git for a message: control, format and separator characters become `?`, the length is capped. */
 function printableCapped(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  const clean = text.replace(/[\u0000-\u001f\u007f]/g, "?");
+  const clean = maskUnsafe(text);
   return clean.length > IGNORE_TEXT_MAX
     ? `${clean.slice(0, IGNORE_TEXT_MAX)}...`
     : clean;

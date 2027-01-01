@@ -37,12 +37,30 @@ import {
   type AnswerRequest,
 } from "./state/index.js";
 import { readGateVersion, reportLine } from "./gate-version.js";
+import { escapeMessage } from "./terminal-text.js";
 import { runTriage, triageExitCode } from "./triage/index.js";
 import {
   ExportError,
   checkSlicerReturn,
   exportSpecDir,
 } from "./exporters/index.js";
+
+/**
+ * The one way a message reaches stderr, the parser's own errors included:
+ * text from a repository is in many of them, and no control or format
+ * character of it, newline and tab aside, is written as itself.
+ */
+function writeErr(text: string): void {
+  process.stderr.write(escapeMessage(text));
+}
+
+/**
+ * The same for a text line on stdout. The `export` briefing is data and is
+ * not written through this.
+ */
+function writeText(text: string): void {
+  process.stdout.write(escapeMessage(text));
+}
 
 const program = new Command();
 
@@ -59,6 +77,7 @@ program
   // inherit this), repeats the value of an option. Set before the verbs.
   .configureOutput({
     outputError: (text, write) => write(maskOptionValues(text)),
+    writeErr,
   })
   .allowExcessArguments(false);
 
@@ -96,7 +115,7 @@ program.hook("preAction", (_program, action) => {
     defaultGitTimeoutMs(process.env);
   } catch (err) {
     if (!(err instanceof GitTimeoutSettingError)) throw err;
-    process.stderr.write(`spec-gate: ${err.message}\n`);
+    writeErr(`spec-gate: ${err.message}\n`);
     throw new CommanderError(2, "spec-gate.badGitTimeout", err.message);
   }
 });
@@ -195,7 +214,7 @@ intake
         process.exitCode = run.exitCode;
       } catch (err) {
         if (!(err instanceof IntakeError)) throw err;
-        process.stderr.write(`spec-gate: ${err.message}\n`);
+        writeErr(`spec-gate: ${err.message}\n`);
         process.exitCode = 2;
       }
     },
@@ -291,9 +310,7 @@ intake
       } catch (err) {
         if (!(err instanceof IntakeError)) throw err;
         const line = `spec-gate: ${err.message}`;
-        process.stderr.write(
-          `${holdsToken(line, token) ? TOKEN_IN_OUTPUT_LINE : line}\n`,
-        );
+        writeErr(`${holdsToken(line, token) ? TOKEN_IN_OUTPUT_LINE : line}\n`);
         process.exitCode = 2;
       }
     },
@@ -352,10 +369,10 @@ program
           probeCommands: options.probeCommands,
         });
         process.stdout.write(`${run.digest}\n`);
-        process.stderr.write(probeStamp("digest", run.probe));
+        writeErr(probeStamp("digest", run.probe));
       } catch (err) {
         if (!(err instanceof DigestError)) throw err;
-        process.stderr.write(describeDigestError(err));
+        writeErr(describeDigestError(err));
         process.exitCode = digestExitCode(err);
       }
     },
@@ -377,12 +394,10 @@ program
       process.stdout.write(reportLine(result.report));
       return;
     }
-    process.stderr.write(`${result.message}\n`);
+    writeErr(`${result.message}\n`);
     for (const error of result.errors ?? []) {
       const at = error.line === undefined ? "" : ` (line ${error.line})`;
-      process.stderr.write(
-        `  ${error.code} at ${error.path}: ${error.message}${at}\n`,
-      );
+      writeErr(`  ${error.code} at ${error.path}: ${error.message}${at}\n`);
     }
     process.exitCode = triageExitCode(result);
   });
@@ -472,12 +487,12 @@ program
         },
       });
       if (!result.ok) {
-        process.stderr.write(`spec-gate: ${result.message}\n`);
+        writeErr(`spec-gate: ${result.message}\n`);
         process.exitCode = 2;
         return;
       }
       if (result.probe !== undefined) {
-        process.stderr.write(probeStamp("lint", result.probe));
+        writeErr(probeStamp("lint", result.probe));
       }
       process.stdout.write(reportLine(result.report));
       process.exitCode = result.report.ok ? 0 : 1;
@@ -509,17 +524,17 @@ program
     ) => {
       const result = writeAck(specDir, rule, ids, options.reason);
       if (!result.ok) {
-        process.stderr.write(`spec-gate: ${result.message}\n`);
+        writeErr(`spec-gate: ${result.message}\n`);
         process.exitCode = 2;
         return;
       }
       if (result.normalised) {
-        process.stderr.write(
+        writeErr(
           `spec-gate: lint-ack: ${ACKS_FILE} was rewritten as a block list; its comments were dropped\n`,
         );
       }
       for (const id of ids) {
-        process.stdout.write(`acknowledged ${rule} ${id}\n`);
+        writeText(`acknowledged ${rule} ${id}\n`);
       }
     },
   );
@@ -567,7 +582,7 @@ program
         base: options.base,
       });
       if (result.kind === "refused") {
-        process.stderr.write(`spec-gate: ${result.message}\n`);
+        writeErr(`spec-gate: ${result.message}\n`);
         process.exitCode = 2;
         return;
       }
@@ -576,7 +591,7 @@ program
         process.exitCode = 1;
         return;
       }
-      process.stdout.write(`proposed ${result.spec} at ${result.commit}\n`);
+      writeText(`proposed ${result.spec} at ${result.commit}\n`);
     },
   );
 
@@ -630,11 +645,11 @@ program
     ) => {
       const result = bindSpecDir(specDir, tp, options);
       if (!result.ok) {
-        process.stderr.write(`spec-gate: ${result.message}\n`);
+        writeErr(`spec-gate: ${result.message}\n`);
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(`bound ${result.tp} (entry ${result.seq})\n`);
+      writeText(`bound ${result.tp} (entry ${result.seq})\n`);
     },
   );
 
@@ -671,7 +686,7 @@ program
       base: options.base,
     });
     if (!result.ok) {
-      process.stderr.write(`spec-gate: ${result.message}\n`);
+      writeErr(`spec-gate: ${result.message}\n`);
       process.exitCode = 2;
       return;
     }
@@ -746,7 +761,7 @@ program
             throw new ExportError(outcome.code, outcome.message);
           }
           for (const id of outcome.missing) {
-            process.stdout.write(`missing ${id}\n`);
+            writeText(`missing ${id}\n`);
           }
           process.exitCode = outcome.missing.length === 0 ? 0 : 1;
           return;
@@ -758,9 +773,7 @@ program
         process.stdout.write(outcome.text);
       } catch (err) {
         if (!(err instanceof ExportError)) throw err;
-        process.stderr.write(
-          `spec-gate: export: ${err.code}: ${err.message}\n`,
-        );
+        writeErr(`spec-gate: export: ${err.code}: ${err.message}\n`);
         process.exitCode = 2;
       }
     },
@@ -792,7 +805,7 @@ program
   .action((specDir: string, opts: { commentDraft?: string }) => {
     const result = questionsSpecDir(specDir);
     if (!result.ok) {
-      process.stderr.write(`${result.message}\n`);
+      writeErr(`${result.message}\n`);
       process.exitCode = 2;
       return;
     }
@@ -803,7 +816,7 @@ program
         commentDraft(result.report.spec, result.report.questions),
       );
       if (!draft.ok) {
-        process.stderr.write(`${draft.message}\n`);
+        writeErr(`${draft.message}\n`);
         process.exitCode = 2;
         return;
       }
@@ -887,13 +900,11 @@ program
       };
       const result = answerSpecDir(specDir, request);
       if (!result.ok) {
-        process.stderr.write(`${result.message}\n`);
+        writeErr(`${result.message}\n`);
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(
-        `answered ${result.question} (answer ${result.answers})\n`,
-      );
+      writeText(`answered ${result.question} (answer ${result.answers})\n`);
     },
   );
 
@@ -929,11 +940,11 @@ coldread
       ...(opts.probe === true ? { probe: true } : {}),
     });
     if (!result.ok) {
-      process.stderr.write(`${result.message}\n`);
+      writeErr(`${result.message}\n`);
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(
+    writeText(
       `archived ${result.from} as ${result.to} (round ${result.round})\n`,
     );
   });
@@ -952,7 +963,7 @@ program
   .action((specDir: string) => {
     const result = statusSpecDir(specDir);
     if (!result.ok) {
-      process.stderr.write(`${result.message}\n`);
+      writeErr(`${result.message}\n`);
       process.exitCode = 2;
       return;
     }
@@ -987,7 +998,7 @@ program
   .action((specDir: string, opts: { json?: boolean }) => {
     const result = sourceLinesSpecDir(specDir);
     if (!result.ok) {
-      process.stderr.write(`${result.message}\n`);
+      writeErr(`${result.message}\n`);
       process.exitCode = 2;
       return;
     }
@@ -1086,9 +1097,7 @@ program
         process.env,
       );
       if (!result.ok) {
-        process.stderr.write(
-          `spec-gate: closure: ${result.code}: ${result.message}\n`,
-        );
+        writeErr(`spec-gate: closure: ${result.code}: ${result.message}\n`);
         process.exitCode = 2;
         return;
       }
@@ -1097,7 +1106,7 @@ program
       // switched the approval off is told so beside the report.
       const notice = closureNotice(result.report);
       if (notice !== null) {
-        process.stderr.write(`spec-gate: closure: ${notice}\n`);
+        writeErr(`spec-gate: closure: ${notice}\n`);
       }
       process.exitCode = result.report.ok ? 0 : 1;
     },
@@ -1162,9 +1171,7 @@ program
         unknownArguments: command.args.length - 1,
       });
       if (!result.ok) {
-        process.stderr.write(
-          `spec-gate: drift: ${result.code}: ${result.message}\n`,
-        );
+        writeErr(`spec-gate: drift: ${result.code}: ${result.message}\n`);
         process.exitCode = 2;
         return;
       }
@@ -1222,7 +1229,7 @@ program
         unknownArguments: command.args.length - 1,
       });
       if (!result.ok) {
-        process.stderr.write(
+        writeErr(
           `spec-gate: plan-evidence: ${result.code}: ${result.message}\n`,
         );
         process.exitCode = 2;
@@ -1310,7 +1317,7 @@ program
         process.env,
       );
       if (run.stdout !== "") process.stdout.write(run.stdout);
-      if (run.stderr !== "") process.stderr.write(run.stderr);
+      if (run.stderr !== "") writeErr(run.stderr);
       process.exitCode = run.exitCode;
     },
   );
@@ -1371,7 +1378,7 @@ program
         process.env,
       );
       if (run.stdout !== "") process.stdout.write(run.stdout);
-      if (run.stderr !== "") process.stderr.write(run.stderr);
+      if (run.stderr !== "") writeErr(run.stderr);
       process.exitCode = run.exitCode;
     },
   );
@@ -1460,7 +1467,7 @@ program
         process.env,
       );
       if (run.stdout !== "") process.stdout.write(run.stdout);
-      if (run.stderr !== "") process.stderr.write(run.stderr);
+      if (run.stderr !== "") writeErr(run.stderr);
       process.exitCode = run.exitCode;
     },
   );
@@ -1481,7 +1488,7 @@ try {
     // An unexpected exception is never silent: name it, then exit 2.
     const text =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
-    process.stderr.write(`spec-gate: unexpected error: ${text}\n`);
+    writeErr(`spec-gate: unexpected error: ${text}\n`);
     process.exitCode = 2;
   }
 }
