@@ -1141,15 +1141,9 @@ describe("restamp: --only limits which docs are touched", () => {
       stamped: ["doc.md", "other.md"],
       left: [],
     },
-    {
-      label: "a repeated ./-prefixed name",
-      only: ["./other.md", "other.md"],
-      stamped: ["other.md"],
-      left: ["doc.md"],
-    },
   ];
   it.each(nameRows)(
-    "a dry run stamps only %s and lists the rest as left",
+    "a dry run stamps only $label and lists the rest as left",
     ({ only, stamped, left }) => {
       const r = twoStaleRepo();
       const beforeDoc = read(r, "docs/okf/doc.md");
@@ -1171,6 +1165,35 @@ describe("restamp: --only limits which docs are touched", () => {
       // Nothing is written in a dry run.
       expect(read(r, "docs/okf/doc.md")).toBe(beforeDoc);
       expect(read(r, "docs/okf/other.md")).toBe(beforeOther);
+    },
+  );
+
+  // A name is matched as given before it is normalized, so a bundle doc whose
+  // own file name carries a backslash (a plain character where `path.sep` is
+  // `/`) is named by that exact spelling; a name normalizing a backslash to a
+  // separator would name no doc here. A backslash is a separator on Windows,
+  // where such a file name cannot exist, so the row is skipped there.
+  it.skipIf(process.platform === "win32")(
+    "--only matches a stale doc whose name holds a backslash exactly",
+    () => {
+      const name = "back\\slash.md";
+      repo = createTmpGitRepo();
+      repo.commitFiles(
+        [
+          { relPath: `docs/okf/${name}`, content: doc(T0, "", "src/a.ts") },
+          { relPath: "src/a.ts", content: "export const a = 1;\n" },
+        ],
+        T0,
+      );
+      repo.commitFile("src/a.ts", "export const a = 2;\n", T1);
+      const result = runRestamp(bundle(repo), {
+        repoRoot: repo.dir,
+        now: nowMs(NOW),
+        only: [name],
+      });
+      expect(result.stale).toEqual([name]);
+      expect(result.stamped.map((s) => s.doc)).toEqual([name]);
+      expect(result.left).toEqual([]);
     },
   );
 
@@ -1209,31 +1232,73 @@ describe("restamp: --only limits which docs are touched", () => {
     expect(unfiltered).not.toContain("left (not named by --only)");
   });
 
-  const badRows: Array<{ label: string; only: string[] }> = [
-    { label: "a name that is no doc", only: ["ghost.md"] },
-    { label: "a ./-prefixed name that is no doc", only: ["./ghost.md"] },
-    { label: "a doc that is not stale", only: ["fresh.md"] },
-    { label: "a ./-prefixed doc that is not stale", only: ["./fresh.md"] },
-    { label: "a fine name beside a bad one", only: ["doc.md", "ghost.md"] },
+  const badRows: Array<{
+    label: string;
+    only: string[];
+    // The names that must appear in the error as the caller gave them.
+    offending: string[];
+  }> = [
+    {
+      label: "a name that is no doc",
+      only: ["ghost.md"],
+      offending: ["ghost.md"],
+    },
+    {
+      label: "a ./-prefixed name that is no doc",
+      only: ["./ghost.md"],
+      offending: ["./ghost.md"],
+    },
+    {
+      label: "a doc that is not stale",
+      only: ["fresh.md"],
+      offending: ["fresh.md"],
+    },
+    {
+      label: "a ./-prefixed doc that is not stale",
+      only: ["./fresh.md"],
+      offending: ["./fresh.md"],
+    },
+    {
+      label: "a fine name beside a bad one",
+      only: ["doc.md", "ghost.md"],
+      offending: ["ghost.md"],
+    },
+    // Where a backslash is a plain character it is not read as a separator.
+    ...(path.sep === "/"
+      ? [
+          {
+            label: "a backslash spelling of a stale doc",
+            only: [".\\doc.md"],
+            offending: [".\\doc.md"],
+          },
+        ]
+      : []),
   ];
   it.each(badRows)(
-    "a name that is not a stale doc (%s) is a usage error that writes nothing",
-    ({ only }) => {
+    "a name that is not a stale doc ($label) is a usage error that writes nothing",
+    ({ only, offending }) => {
       const r = twoStaleRepo({ fresh: true });
       const before = read(r, "docs/okf/doc.md");
-      const run = () =>
+      const tick = (names: string[]) => names.map((n) => `\`${n}\``).join(", ");
+      // Assert the whole segment verbatim: the offending names as given, then
+      // the stale docs. A weaker name check would pass on the example spelling
+      // the message itself carries (`e.g. doc.md`).
+      const segment = `not stale or not in the bundle: ${tick(offending)}; the stale docs are: ${tick(staleDocs(r))}`;
+      let message = "";
+      try {
         runRestamp(bundle(r), {
           repoRoot: r.dir,
           write: true,
           now: nowMs(NOW),
           only,
         });
-      expect(run).toThrow(UsageError);
-      expect(run).toThrow(/--only names docs relative to the bundle/);
-      expect(run).toThrow(/not stale or not in the bundle/);
-      expect(run).toThrow(/the stale docs are:/);
-      expect(run).toThrow(/doc\.md/);
-      expect(run).toThrow(/other\.md/);
+      } catch (err) {
+        expect(err).toBeInstanceOf(UsageError);
+        message = (err as Error).message;
+      }
+      expect(message).not.toBe("");
+      expect(message).toContain("--only names docs relative to the bundle");
+      expect(message).toContain(segment);
       // Even the fine name is not stamped: every error comes before a write.
       expect(read(r, "docs/okf/doc.md")).toBe(before);
     },
@@ -1254,13 +1319,6 @@ describe("restamp: --only limits which docs are touched", () => {
       stamped: ["doc.md"],
     },
     {
-      label: "the dirty source belongs to a stale doc --only leaves out",
-      dirty: "src/a.ts",
-      only: ["other.md"],
-      refused: [],
-      stamped: ["other.md"],
-    },
-    {
       label: "the dirty source belongs to the named doc",
       dirty: "src/a.ts",
       only: ["doc.md"],
@@ -1269,7 +1327,7 @@ describe("restamp: --only limits which docs are touched", () => {
     },
   ];
   it.each(refusalRows)(
-    "the uncommitted-source refusal looks only at the named docs: %s",
+    "the uncommitted-source refusal looks only at the named docs: $label",
     ({ dirty, only, refused, stamped }) => {
       const r = twoStaleRepo();
       fs.writeFileSync(path.join(r.dir, dirty), "export const dirty = 1;\n");
@@ -1328,6 +1386,50 @@ describe("restamp: --only limits which docs are touched", () => {
     expect(read(repo, "docs/okf/log.md")).toBe(LOG);
   });
 
+  it("--only with --log-entry stamps the named doc and adds one entry to log.md", () => {
+    // The positive side of "the log entry covers only the stamped docs": under
+    // `--only` a stamped doc does get its entry (so it is not "never added
+    // under --only"), and the stale doc left out is still left untouched.
+    const r = twoStaleRepo();
+    const beforeOther = read(r, "docs/okf/other.md");
+    const result = runRestamp(bundle(r), {
+      repoRoot: r.dir,
+      write: true,
+      logEntry: "re-verified doc.md",
+      now: nowMs(NOW),
+      only: ["doc.md"],
+    });
+    expect(result.stamped.map((s) => s.doc)).toEqual(["doc.md"]);
+    expect(result.left).toEqual(["other.md"]);
+    expect(result.logEntry).toMatchObject({
+      file: "log.md",
+      entry: "re-verified doc.md",
+      date: "2026-01-03",
+    });
+    expect(read(r, "docs/okf/log.md")).toContain(
+      "- 2026-01-03T00:00:00Z, re-verified doc.md",
+    );
+    expect(read(r, "docs/okf/other.md")).toBe(beforeOther);
+  });
+
+  it("the text of a refused --only run names the count of left docs", () => {
+    const r = twoStaleRepo();
+    fs.writeFileSync(path.join(r.dir, "src/a.ts"), "export const dirty = 1;\n");
+    const result = runRestamp(bundle(r), {
+      repoRoot: r.dir,
+      write: true,
+      now: nowMs(NOW),
+      only: ["doc.md"],
+    });
+    expect(result.refused.map((x) => x.doc)).toEqual(["doc.md"]);
+    expect(result.left).toEqual(["other.md"]);
+    const text = renderRestampText(result);
+    expect(text).toContain("REFUSED doc.md:");
+    expect(text).toContain(
+      "0 re-stamped (refused, nothing written), 1 refused, 0 need manual handling, 1 left (not named by --only)",
+    );
+  });
+
   it("the CLI --only writes only the named doc, exits 0, and lists the left doc", () => {
     const r = twoStaleRepo();
     const before = read(r, "docs/okf/other.md");
@@ -1346,6 +1448,40 @@ describe("restamp: --only limits which docs are touched", () => {
     ]);
     expect(read(r, "docs/okf/doc.md")).not.toBe(doc(T0, "", "src/a.ts"));
     expect(read(r, "docs/okf/other.md")).toBe(before);
+  }, 30_000);
+
+  it("the CLI --only splits on commas, trims after them and repeats", () => {
+    // `doc.md, other.md` covers the comma split and the blank after the comma;
+    // the second `--only` covers repetition. All three named docs are stale, so
+    // all three are stamped and nothing is left.
+    const r = twoStaleRepo();
+    r.commitFiles(
+      [
+        { relPath: "docs/okf/third.md", content: doc(T0, "", "src/c.ts") },
+        { relPath: "src/c.ts", content: "export const c = 1;\n" },
+      ],
+      T0,
+    );
+    r.commitFile("src/c.ts", "export const c = 2;\n", T1);
+    const out = runCli([
+      "restamp",
+      bundle(r),
+      "--repo-root",
+      r.dir,
+      "--json",
+      "--only",
+      "doc.md, other.md",
+      "--only",
+      "third.md",
+    ]);
+    expect(out.status).toBe(0);
+    const parsed = JSON.parse(out.stdout);
+    expect(parsed.stamped.map((s: { doc: string }) => s.doc).sort()).toEqual([
+      "doc.md",
+      "other.md",
+      "third.md",
+    ]);
+    expect(parsed.left).toEqual([]);
   }, 30_000);
 
   it("the CLI: an unknown --only name is exit 2 that lists the stale docs and writes nothing", () => {

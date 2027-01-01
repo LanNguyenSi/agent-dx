@@ -564,7 +564,8 @@ program
     "--only <docs>",
     "Stamp, refuse-check and log only these docs, named by their bundle-relative path " +
       "(comma-separated, repeatable, as --rule is on check); the stale docs it does not name are left as they are and listed " +
-      "as left. A name that is not a stale doc of the bundle is a usage error that lists the stale docs",
+      "as left. A name that is not a stale doc of the bundle is a usage error that lists the stale docs (when the bundle's " +
+      "spec version is unknown the run ends first: nothing is stamped, nothing is listed as left, and a name is not checked)",
     (value: string, previous: string[] = []) => [
       ...previous,
       ...value

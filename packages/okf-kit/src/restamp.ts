@@ -85,7 +85,9 @@ export interface RestampResult {
   /**
    * Stale docs left byte for byte because `--only` did not name them. Present
    * only when `--only` was given (empty when it named every stale doc); absent
-   * otherwise, so the `--json` output is unchanged without the option.
+   * otherwise, so the `--json` output is unchanged without the option. An
+   * unknown spec version (see `specUnknown`) ends the run before `--only` is
+   * read, so there is no `left` and a name is not checked.
    */
   left?: string[];
   stamped: PlannedStamp[];
@@ -119,10 +121,13 @@ const GENERATED_AT_PATH = ["generated", "at"];
  * With `--only <docs>` (comma-separated, repeatable, as `--rule` is on `check`)
  * only the named bundle-relative docs are stamped, refused-checked and
  * logged; the stale docs it does not name are left byte for byte and listed
- * under `left` (in text and in `--json`), and they do not change the exit code.
+ * under `left` (in text and in `--json`), and by themselves they do not change
+ * the exit code.
  * Every name must be a stale doc of this bundle; one that names no doc or a
  * doc that is not stale is a `UsageError` (exit 2) listing the stale docs,
- * raised before the first write even when the other names are fine.
+ * raised before the first write even when the other names are fine. An
+ * unknown spec version (`specUnknown`) ends the run before `--only` is read:
+ * nothing is stamped, there is no `left`, and a name is not checked.
  *
  * A stamp is a claim that the doc was verified against the sources as they
  * are, and `sources-fresh` accepts it only when the doc's own commit lands at
@@ -231,20 +236,28 @@ export function runRestamp(
   let activeDocs = staleDocs;
   if (options.only !== undefined) {
     const staleSet = new Set(staleDocs);
-    const requested = [
-      ...new Set(options.only.map((name) => normalizeBundleRel(name))),
-    ];
-    const notStamped = requested.filter((name) => !staleSet.has(name));
-    if (notStamped.length > 0) {
+    const requested = new Set<string>();
+    const badNames: string[] = [];
+    for (const name of options.only) {
+      // A name is matched as the caller gave it first, so a doc whose own name
+      // carries a backslash matches before normalization reshapes it (a
+      // backslash only becomes a separator on a platform where it is one);
+      // only a spelling no stale doc has is normalized (`./doc.md` names
+      // `doc.md`). The error lists the offending names as given, not the
+      // normalized form.
+      const resolved = staleSet.has(name) ? name : normalizeBundleRel(name);
+      if (staleSet.has(resolved)) requested.add(resolved);
+      else if (!badNames.includes(name)) badNames.push(name);
+    }
+    if (badNames.length > 0) {
       const listed = (paths: string[]): string =>
         paths.length > 0 ? paths.map((p) => `\`${p}\``).join(", ") : "(none)";
       throw new UsageError(
-        `--only names docs relative to the bundle that \`check\` reports STALE (e.g. \`doc.md\`); not stale or not in the bundle: ${listed(notStamped)}; the stale docs are: ${listed(staleDocs)}`,
+        `--only names docs relative to the bundle that \`check\` reports STALE (e.g. \`doc.md\`); not stale or not in the bundle: ${listed(badNames)}; the stale docs are: ${listed(staleDocs)}`,
       );
     }
-    const requestedSet = new Set(requested);
-    activeDocs = staleDocs.filter((docPath) => requestedSet.has(docPath));
-    result.left = staleDocs.filter((docPath) => !requestedSet.has(docPath));
+    activeDocs = staleDocs.filter((docPath) => requested.has(docPath));
+    result.left = staleDocs.filter((docPath) => !requested.has(docPath));
   }
 
   // The stamp must follow the source commit: a source with uncommitted
@@ -387,13 +400,16 @@ function isDirectory(absPath: string): boolean {
 
 /**
  * A `--only` name spelled the way a bundle doc's `relPath` is: forward
- * slashes, no `.` segments or leading `./`, no trailing slash, so `./doc.md`
- * and `doc.md` name the same doc.
+ * slashes, no `.` segments or leading `./`, so `./doc.md` names the doc
+ * `doc.md`. A name is matched exactly as given before it reaches here (see the
+ * `--only` block); only a spelling no stale doc has is reshaped. A backslash
+ * becomes a separator only on a platform where it is one; elsewhere it is a
+ * plain character of the file name and stays.
  */
 function normalizeBundleRel(name: string): string {
-  let n = path.posix.normalize(name.split("\\").join("/"));
-  if (n.length > 1 && n.endsWith("/")) n = n.slice(0, -1);
-  return n;
+  return path.posix.normalize(
+    path.sep === "\\" ? name.split("\\").join("/") : name,
+  );
 }
 
 /** `YYYY-MM-DDTHH:MM:SSZ`, the spelling bundles stamp with. */
