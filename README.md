@@ -75,8 +75,8 @@ Requires Node.js 22 or newer for every package. CI runs on Node 22.
 Try one of the published CLIs directly:
 
 ```bash
-npx orchestrator-workflow@0.70.0 init
-npx okf-kit@0.32.2 check path/to/bundle
+npx orchestrator-workflow@0.71.0 init
+npx okf-kit@0.33.0 check path/to/bundle
 ```
 
 Both pins are the current releases at the time of writing; each package's changelog or `npm view <package> version` shows newer ones.
