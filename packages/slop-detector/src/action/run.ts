@@ -100,6 +100,15 @@ export function parseThreshold(value: string): Threshold {
   );
 }
 
+/** Exactly `true` or `false`; an empty value means `false`. */
+function parseChangedFilesOnly(value: string): boolean {
+  if (value === "true") return true;
+  if (value === "false" || value === "") return false;
+  throw new Error(
+    `invalid changed-files-only "${value}": expected one of true, false`,
+  );
+}
+
 export function exceedsThreshold(
   summary: Pick<CheckSummary, "violations">,
   threshold: string,
@@ -544,12 +553,13 @@ function runActionInner(env: NodeJS.ProcessEnv, deps: ActionDeps): number {
     .filter((p) => p !== "");
   const config = env.INPUT_CONFIG || "";
   let threshold: Threshold;
+  let changedOnly: boolean;
   try {
     threshold = parseThreshold(env.INPUT_SEVERITY_THRESHOLD || "block");
+    changedOnly = parseChangedFilesOnly(env.INPUT_CHANGED_FILES_ONLY ?? "");
   } catch (err) {
     return fail((err as Error).message, 2);
   }
-  const changedOnly = (env.INPUT_CHANGED_FILES_ONLY || "false") === "true";
 
   const selection: Selection = changedOnly
     ? changedFilesFromEvent(env, root, scanPath, config, deps)

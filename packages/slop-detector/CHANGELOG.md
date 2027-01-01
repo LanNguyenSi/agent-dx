@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The composite action refuses a `changed-files-only` value it does not know.** It accepts exactly `true` and `false`, and an empty value means `false`. Anything else fails the step with exit 2, before anything is scanned, with an error that names the input, the value and the accepted values. Upgrade note: `yes`, `on`, `1` and `True` passed as text ran a full scan until now and fail from here on; write `true` to scan only the files changed in the pull request, or `false` for the full `path`.
+
 ### Security
 
 - **`minimatch` 11.0.33 and `brace-expansion` 5.1.6 in the lockfile.** Lockfile-only update for denial-of-service and cache-poisoning advisories: minimatch 11.0.33 (GHSA-58cg-cf7x-xrp8, GHSA-p9q2-3w37-w9wr, GHSA-69rp-mmxg-f33g and GHSA-x3pc-7mcg-p4r2, moderate; GHSA-j45f-28x4-x885, GHSA-49wm-jrhm-7jr8 and GHSA-2mvf-44v5-7m6v, low), `@isaacs/nonrecursive-glob-match` 1.1.15 (GHSA-69rp-mmxg-f33g and GHSA-5r2g-5pfx-4x5m, moderate) and `brace-expansion` (GHSA-6jwq-xf8q-xcwh, high). They come in through `@typescript-eslint/parser`, a runtime dependency. No source or dependency-range changes.
