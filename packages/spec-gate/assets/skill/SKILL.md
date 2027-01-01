@@ -183,12 +183,10 @@ Each round reads blind first and, from round 2, runs a separate delta step.
 3. Blind read: the cold-reader reads the spec directory, except
    `discovery.md` and `drafts/`, which are author context it never opens, and
    `review/`, which is excluded from its input so that no earlier finding
-   steers it. Closed to the cold-reader are `discovery.md`, `drafts/`,
-   `acks.yaml`, `evidence/` and `bindings.log`, and in a blind read
-   `review/`. A recursive search or glob over the spec directory or the
-   repository counts as opening every file it takes in, also when it prints
-   nothing from it. Such a search leaves out `review/`, `discovery.md`,
-   `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`. In a blind read
+   steers it. `acks.yaml`, `evidence/` and `bindings.log` are closed to it
+   too. A recursive search or glob over the spec directory or the repository
+   counts as opening every file it takes in, also when it prints nothing from
+   it. Such a search leaves all of these out. In a blind read
    `spec-gate lint` and `spec-gate status` are not run: both read
    `review/coldread.md` and `acks.yaml` and report from them. It reports the
    findings it sees, fills `round` and `open` in the frontmatter, and returns

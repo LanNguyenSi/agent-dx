@@ -1071,9 +1071,9 @@ Findings, in the reader's own words.
   output of `spec-gate digest` (see [digest.md](digest.md)), copied by the
   reader. It must be `sha256:` and 64 lower-case hex digits.
 - `independent` is a boolean. `false` says the reader worked with the
-  author's context; it is allowed, and the lint warns about it
-  (`coldread-not-independent`) and the approval check lists the gap
-  `cold-read-not-independent`.
+  author's context, or that its blind read took in a file closed to it; it is
+  allowed, and the lint warns about it (`coldread-not-independent`) and the
+  approval check lists the gap `cold-read-not-independent`.
 - `round` is the round of the cold-read loop this read is of: a positive
   integer, 3 being the cap of the loop. It is optional: a cold read from a
   flow that does not track rounds leaves it out.

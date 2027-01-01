@@ -1182,21 +1182,45 @@ describe("the cold-reader duties", () => {
     expect(text).toContain("Set `independent: false`");
   });
 
+  const everywhere = ["role", "skill", "doc"];
+  const roleAndDoc = ["role", "doc"];
   it.each([
-    "Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`, and in a blind read `review/`.",
-    "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
-    "Such a search leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`.",
-    "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
-    "A blind read that opened a closed file, or whose search or glob took one in, records `independent: false` in every case, also when nothing from that file was printed.",
-  ])("the role, step [6] and the roles doc say: %s", (sentence) => {
-    for (const text of [
-      read(roleFile("cold-reader")),
-      read(SKILL)
-        .split(/^### /m)
-        .find((p) => p.startsWith("[6]")) ?? "",
-      read(ROLES_DOC),
-    ]) {
-      expect(text.replace(/\s+/g, " ")).toContain(sentence);
+    [
+      "Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`, and in a blind read `review/`.",
+      roleAndDoc,
+    ],
+    [
+      "`acks.yaml`, `evidence/` and `bindings.log` are closed to it too.",
+      ["skill"],
+    ],
+    [
+      "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
+      everywhere,
+    ],
+    [
+      "Such a search leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`.",
+      roleAndDoc,
+    ],
+    ["Such a search leaves all of these out.", ["skill"]],
+    [
+      "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
+      everywhere,
+    ],
+    [
+      "A blind read that opened a closed file, or whose search or glob took one in, records `independent: false` in every case, also when nothing from that file was printed.",
+      everywhere,
+    ],
+  ])("the cold-read rule is said where it applies: %s", (sentence, places) => {
+    const texts: Record<string, string> = {
+      role: read(roleFile("cold-reader")),
+      skill:
+        read(SKILL)
+          .split(/^### /m)
+          .find((p) => p.startsWith("[6]")) ?? "",
+      doc: read(ROLES_DOC),
+    };
+    for (const place of places) {
+      expect(texts[place]?.replace(/\s+/g, " "), place).toContain(sentence);
     }
   });
 

@@ -124,15 +124,6 @@ describe("the shipped ledger", { timeout: 60_000 }, () => {
     ]);
   });
 
-  // 0.12.0 rendered what 0.11.0 did, and no copy of those assets is kept
-  // under `history/`: the released entry is held by its digest instead.
-  it("keeps the released entry of 0.11.0 as it shipped", () => {
-    const entry = shipped().entries.find((e) => e.version === "0.11.0");
-    expect(sha256Hex(JSON.stringify(entry))).toBe(
-      "94f83efb9146dd6348b8537150cf9689c28b0ddd94e7831ea1e634392ed4994a",
-    );
-  });
-
   it("is listed by npm pack", async () => {
     const run = await runBounded(
       "npm",
@@ -164,17 +155,9 @@ describe("the generator script", { timeout: 120_000 }, () => {
       ["0.6.0", oldAssetsDir("0.6.0")],
       ["0.8.0", oldAssetsDir("0.8.0")],
       ["0.10.0", oldAssetsDir("0.10.0")],
+      ["0.11.0", oldAssetsDir("0.11.0")],
       ["0.13.0", ASSETS],
     ] as const) {
-      // 0.11.0 has no copy of its assets: its entry, held by digest above,
-      // is put in before the tree's output is recorded.
-      if (assets === ASSETS) {
-        const built = parseLedger(fs.readFileSync(file, "utf8"));
-        built.entries.push(
-          shipped().entries.find((e) => e.version === "0.11.0")!,
-        );
-        fs.writeFileSync(file, JSON.stringify(built));
-      }
       const r = await run([
         "--version",
         version,
