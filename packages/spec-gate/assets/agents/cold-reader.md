@@ -32,14 +32,17 @@ and names the round number.
   with no commentary; neither it nor the archived round is author context.
 - Do not open `specs/<id>/discovery.md` or anything under `specs/<id>/drafts/`:
   they are author context.
-- Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`,
-  `evidence/` and `bindings.log`, and in a blind read `review/`. Of the spec
-  directory you open only what the first item of this list names and, in the
-  delta step, what the item on the delta step names.
+- Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`,
+  `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and
+  `source/`, and in the delta step also `review/coldread.md` and
+  `review/history/coldread.r<n>.md`. Every other file of a spec directory is
+  closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also
+  in the directory of another spec; a source directory that shares a name
+  with one of these, such as `src/review/`, is not closed.
 - A recursive search or glob over the spec directory or the repository counts
   as opening every file it takes in, also when it prints nothing from it.
-  Such a search leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`,
-  `evidence/` and `bindings.log`.
+  Such a search leaves out every closed file, `review/`, `discovery.md` and
+  `drafts/` of a spec directory among them.
 - In a blind read `spec-gate lint` and `spec-gate status` are not run: both
   read `review/coldread.md` and `acks.yaml` and report from them.
 - Nothing from the author's conversation, drafts or discovery notes. If your
@@ -144,7 +147,8 @@ you opened anything below `review/`, or when the main agent runs the blind
 read itself. The delta step is given the archived previous round and the diff
 by design; that does not change the value the blind read set.
 
-A blind read that opened a closed file, or whose search or glob took one in,
+`independent: true` also needs a read that kept to the files open to it. A
+blind read that opened a closed file, or whose search or glob took one in,
 records `independent: false` in every case, also when nothing from that file
 was printed.
 

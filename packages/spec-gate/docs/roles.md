@@ -238,14 +238,19 @@ verbatim; the file format is in [formats.md](formats.md) and the rules that
 read it in [lint.md](lint.md). The cold-reader does not open
 `specs/<id>/discovery.md` or `specs/<id>/drafts/`.
 
-Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`,
-`evidence/` and `bindings.log`, and in a blind read `review/`. A recursive
-search or glob over the spec directory or the repository counts as opening
-every file it takes in, also when it prints nothing from it. Such a search
-leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and
-`bindings.log`. In a blind read `spec-gate lint` and `spec-gate status` are
-not run: both read `review/coldread.md` and `acks.yaml` and report from them.
-A blind read that opened a closed file, or whose search or glob took one in,
+Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`,
+`testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and
+`source/`, and in the delta step also `review/coldread.md` and
+`review/history/coldread.r<n>.md`. Every other file of a spec directory is
+closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in
+the directory of another spec; a source directory that shares a name with one
+of these, such as `src/review/`, is not closed. A recursive search or glob
+over the spec directory or the repository counts as opening every file it
+takes in, also when it prints nothing from it. Such a search leaves out every
+closed file, `review/`, `discovery.md` and `drafts/` of a spec directory
+among them. In a blind read `spec-gate lint` and `spec-gate status` are not
+run: both read `review/coldread.md` and `acks.yaml` and report from them. A
+blind read that opened a closed file, or whose search or glob took one in,
 records `independent: false` in every case, also when nothing from that file
 was printed.
 
@@ -265,9 +270,10 @@ cold-reader reads the spec directory with `review/` excluded from its input
 (no `coldread.md`, no `coldread.probe.md`, nothing under `history/`), so no
 earlier finding steers it. It reports the findings it sees, each problem that
 is still there as a new one, and fills `round` and `open` in the frontmatter
-of its file. The body of the file starts with a read line, `Read: full, round
-<n>`. Run by a subagent that was briefed with the spec directory and nothing
-else, and keeping to the files open to it, it says `independent: true`.
+of its file. The body of the file starts with a read line,
+`Read: full, round <n>`. Run by a subagent that was briefed with the spec
+directory and nothing else, it says `independent: true`. `independent: true`
+also needs a read that kept to the files open to it.
 
 From the second round a separate delta step follows. The main agent runs it,
 or sends the cold-reader for a second pass with its own briefing, which also

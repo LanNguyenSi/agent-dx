@@ -1182,45 +1182,23 @@ describe("the cold-reader duties", () => {
     expect(text).toContain("Set `independent: false`");
   });
 
-  const everywhere = ["role", "skill", "doc"];
-  const roleAndDoc = ["role", "doc"];
   it.each([
-    [
-      "Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`, and in a blind read `review/`.",
-      roleAndDoc,
-    ],
-    [
-      "`acks.yaml`, `evidence/` and `bindings.log` are closed to it too.",
-      ["skill"],
-    ],
-    [
-      "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
-      everywhere,
-    ],
-    [
-      "Such a search leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`.",
-      roleAndDoc,
-    ],
-    ["Such a search leaves all of these out.", ["skill"]],
-    [
-      "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
-      everywhere,
-    ],
-    [
-      "A blind read that opened a closed file, or whose search or glob took one in, records `independent: false` in every case, also when nothing from that file was printed.",
-      everywhere,
-    ],
-  ])("the cold-read rule is said where it applies: %s", (sentence, places) => {
-    const texts: Record<string, string> = {
-      role: read(roleFile("cold-reader")),
-      skill:
-        read(SKILL)
-          .split(/^### /m)
-          .find((p) => p.startsWith("[6]")) ?? "",
-      doc: read(ROLES_DOC),
-    };
-    for (const place of places) {
-      expect(texts[place]?.replace(/\s+/g, " "), place).toContain(sentence);
+    "Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and `source/`, and in the delta step also `review/coldread.md` and `review/history/coldread.r<n>.md`.",
+    "Every other file of a spec directory is closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in the directory of another spec; a source directory that shares a name with one of these, such as `src/review/`, is not closed.",
+    "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
+    "Such a search leaves out every closed file, `review/`, `discovery.md` and `drafts/` of a spec directory among them.",
+    "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
+    "A blind read that opened a closed file, or whose search or glob took one in, records `independent: false` in every case, also when nothing from that file was printed.",
+    "`independent: true` also needs a read that kept to the files open to it.",
+  ])("the role, step [6] and the roles doc say: %s", (sentence) => {
+    for (const text of [
+      read(roleFile("cold-reader")),
+      read(SKILL)
+        .split(/^### /m)
+        .find((p) => p.startsWith("[6]")) ?? "",
+      read(ROLES_DOC),
+    ]) {
+      expect(text.replace(/\s+/g, " ")).toContain(sentence);
     }
   });
 

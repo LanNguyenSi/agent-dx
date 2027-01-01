@@ -183,21 +183,30 @@ Each round reads blind first and, from round 2, runs a separate delta step.
 3. Blind read: the cold-reader reads the spec directory, except
    `discovery.md` and `drafts/`, which are author context it never opens, and
    `review/`, which is excluded from its input so that no earlier finding
-   steers it. `acks.yaml`, `evidence/` and `bindings.log` are closed to it
-   too. A recursive search or glob over the spec directory or the repository
-   counts as opening every file it takes in, also when it prints nothing from
-   it. Such a search leaves all of these out. In a blind read
-   `spec-gate lint` and `spec-gate status` are not run: both read
-   `review/coldread.md` and `acks.yaml` and report from them. It reports the
-   findings it sees, fills `round` and `open` in the frontmatter, and returns
-   the text of `review/coldread.md` in its YAML return. It writes no file.
+   steers it. Of a spec directory (`specs/<id>/`) the cold-reader opens only
+   `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json`,
+   `triage.json` and `source/`, and in the delta step also
+   `review/coldread.md` and `review/history/coldread.r<n>.md`. Every other
+   file of a spec directory is closed to it, `acks.yaml`, `evidence/` and
+   `bindings.log` among them, also in the directory of another spec; a source
+   directory that shares a name with one of these, such as `src/review/`, is
+   not closed. A recursive search or glob over the spec directory or the
+   repository counts as opening every file it takes in, also when it prints
+   nothing from it. Such a search leaves out every closed file, `review/`,
+   `discovery.md` and `drafts/` of a spec directory among them. In a blind
+   read `spec-gate lint` and `spec-gate status` are not run: both read
+   `review/coldread.md` and `acks.yaml` and report from them. The cold-reader
+   reports the findings it sees, fills `round` and `open` in the frontmatter,
+   and returns the text of `review/coldread.md` in its YAML return. It writes
+   no file.
 4. The main agent saves that text verbatim as
-   `<spec-dir>/review/coldread.md`. With subagents, a briefing that held
-   nothing but the spec directory and a read that kept to the files open to
-   it, the file says `independent: true`; run inline by the main agent, it
-   says `independent: false`. A blind read that opened a closed file, or
-   whose search or glob took one in, records `independent: false` in every
-   case, also when nothing from that file was printed.
+   `<spec-dir>/review/coldread.md`. With subagents and a briefing that held
+   nothing but the spec directory, the file says `independent: true`; run
+   inline by the main agent, it says `independent: false`.
+   `independent: true` also needs a read that kept to the files open to it. A
+   blind read that opened a closed file, or whose search or glob took one in,
+   records `independent: false` in every case, also when nothing from that
+   file was printed.
 5. Delta step, from round 2: a separate step, run by the main agent or by the
    cold-reader as a second pass with its own briefing. It compares the saved
    blind read with the archived previous round `review/history/coldread.r<n>.md`
