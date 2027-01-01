@@ -202,6 +202,7 @@ Keys with a fixed name are overridden on the command line, which git reads after
 
 | Switched off | What it stops |
 |---|---|
+| `-c core.protectHFS=true`, `-c core.protectNTFS=true` | a commit writing into `.git` under another name that HFS+ or NTFS reads as `.git`; a repository's config can switch these checks of git off, and the [layout rule](#layouts-sync-checks-out-and-merges) relies on them |
 | `-c core.fsmonitor=false` | a program named by `core.fsmonitor`, which git runs on every `status` |
 | `-c core.hooksPath=<null device>` | the repository's hooks (`post-checkout`, `post-merge`, `reference-transaction`, ...) and any hooks directory its config points at |
 | `-c hook.<name>.enabled=false`, one per hook | hooks defined in config (`hook.<name>.command` with `hook.<name>.event`), which ignore `core.hooksPath`; see the next section |
@@ -297,17 +298,21 @@ A `checkout` or `merge` writes the files of a commit, and git reads its config a
 In each of them:
 
 - no part of the path written in the `.git` file or in a `commondir` file is a symbolic link, and the `commondir` file is none either (the path to the scanned folder itself may pass through a link),
+- neither path goes back up with `..` after a folder name (`..` at the start is fine, and git writes it only there),
+- a `.git` file leads to no git directory and no common directory inside the work tree,
 - the work tree git uses is the scanned folder,
 - `config` is a regular file, and `config.worktree` is a regular file or absent (in a linked worktree: the `config` of the common directory and the worktree's own `config.worktree`),
 - the repository's own config (repository or worktree scope, files they include counted in) has no `include.path` and no `includeIf "<condition>"` path.
 
-git refuses to write a path with a `.git` component from a commit, in any case of the letters, so no commit can carry a file in the place of one of these config files. An include counts whatever it names, also a file that does not exist or lies outside the repository, and an `includeIf` counts also when its condition does not hold. Includes in your global or system config do not count.
+git refuses to write a path with a `.git` component from a commit, in any case of the letters and, with the two `core.protect*` overrides, under the other names HFS+ and NTFS read as `.git`, so no commit can carry a file in the place of one of these config files. An include counts whatever it names, also a file that does not exist or lies outside the repository, and an `includeIf` counts also when its condition does not hold. Includes in your global or system config do not count.
 
 Everything else is refused. The row is an `error` that reads `<repo>: refusing to run git, checkout and merge need a git directory and config that no commit can change, and <reason>; <way out>`, without key names or values of the repository:
 
 | The message says | What you can do |
 |---|---|
 | `its .git file reaches the git directory through a symbolic link`, or the same for `its commondir file` and the common directory | write the real path into that file |
+| `its .git file goes back up with .. after a folder name`, or the same for `its commondir file` | write the real path into that file |
+| `its .git file leads to a git directory or common directory inside its work tree` | move the git directory out of the work tree |
 | `its .git is a symbolic link` (the listing of the repositories already skips such a child) | put the git directory itself in its place |
 | `git uses another work tree than the scanned folder` | remove the setting that names the other work tree (`core.worktree`) |
 | `its .git folder has a commondir file that names another folder` | remove that file |
@@ -372,7 +377,7 @@ A repository whose config sets one of these can still make git start a program, 
 - `include.path` and `includeIf` on `gitdir` or remote URLs: an included file cannot undo the fixed overrides (measured for `core.fsmonitor` and `core.hooksPath`), and the hooks it defines are in the listing, but it can set any of the keys in this list. `sync` does not check out or merge a repository with such an include; `fetch` and the read-only calls run with it.
 - A config that changes between the moment a listing is read and the end of the git process the listing was taken for. For a `fetch` from one remote that is the time from the listing to the moment the git process has read its config; for a `fetch` over several remotes it lasts until the last per-remote process has started, because each of them reads the config again. A `checkout` or `merge` in a partial clone can start a `fetch` for missing objects, which reads the config again too, so for those two it lasts until the last such `fetch` has started. The layout of a repository is checked in that same time, right before each `checkout` and `merge`. `git-batch` itself starts no checkout or merge of another repository in that time (see "Order of a sync"), and those are its only calls that write worktree files. The exception is the autostash case above, with an include of your own. Any other process can: an editor, a script, plain git, or a second `git-batch` run on the same workspace. A hook that such a change adds to the config, or to a file the config reads, is not in the listing and runs; a certificate setting it adds is not refused. Measured for the several-remotes form (the interleaving described under "Order of a sync"); the single-remote form was not measured. A large config file takes git longer to read (measured as read time only), which lengthens the window for the repository that carries it.
 - A `core.worktree` in a repository's config, or a `commondir` file inside a real `.git` directory, can still point `fetch` and the read-only calls at a work tree or a git directory other than the one the row names: both are read from inside the repository itself, after the checks above have passed, and only `checkout` and `merge` are checked for the [layout](#layouts-sync-checks-out-and-merges).
-- The layout check reads the `.git` and `commondir` files, `config` and `config.worktree`. A symbolic link elsewhere in a git directory (`objects`, `refs`, `info`, the old `remotes` folder) is followed, also one that leads to files a commit can change.
+- The layout check reads the `.git` and `commondir` files, `config` and `config.worktree`. A symbolic link elsewhere in a git directory (`objects`, `refs`, `info`, the old `remotes` folder) is followed, also one that leads to files a commit can change. Through a linked `remotes` folder a merged commit can change the URL of a remote that has no section in the config, so the next `fetch` goes there.
 - A parent path containing the delimiter of `GIT_CEILING_DIRECTORIES` (`:` on POSIX, `;` on Windows) cannot be expressed in that variable, so such a repository gets no added ceiling and git may walk up past it to a repository that contains the scanned folder.
 - The `.git` link check runs once, when the repositories are listed. Another process that replaces a `.git` by a symbolic link during the run is not covered: the git process started afterwards follows the link as git does.
 

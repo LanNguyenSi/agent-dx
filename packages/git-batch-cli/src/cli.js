@@ -1712,6 +1712,10 @@ const GIT_HARDENING_CONFIG = [
   // a bare repository found by walking up from a folder that only looks like
   // a repository
   ["safe.bareRepository", "explicit"],
+  // git then refuses to write, from a commit, a name that HFS+ or NTFS reads
+  // as ".git"; the layout rule relies on it, and a repository could turn it off
+  ["core.protectHFS", "true"],
+  ["core.protectNTFS", "true"],
   // a program run on every status
   ["core.fsmonitor", "false"],
   // the hooks directory (post-checkout, post-merge, reference-transaction)
@@ -1846,7 +1850,8 @@ function isSubmoduleGitDir(directory) {
 // The directory a pointer file (.git, commondir) names, walked from `base` one
 // segment at a time, as its name is on disk. Null when the file or a segment
 // is a symbolic link: git resolves a link without a word, and a commit can
-// move one.
+// move one. climbs: the path has ".." after a folder name, where a commit that
+// turns that folder into a link would change where the path leads.
 function pointedDirectory(base, file, prefix) {
   if (fs.lstatSync(file).isSymbolicLink()) {
     return null;
@@ -1854,9 +1859,16 @@ function pointedDirectory(base, file, prefix) {
   const target = fs.readFileSync(file, "utf8").slice(prefix.length).replace(/[\r\n]+$/, "");
   const { root } = path.parse(target);
   let current = root || base;
+  let named = false;
+  let climbs = false;
   for (const segment of target.slice(root.length).split(path.sep === "\\" ? /[\\/]/ : "/")) {
     if (segment === "" || segment === ".") {
       continue;
+    }
+    if (segment === "..") {
+      climbs ||= named;
+    } else {
+      named = true;
     }
     // no link was followed to get here, so the parent by name is the parent
     current = segment === ".." ? path.dirname(current) : path.join(current, segment);
@@ -1864,7 +1876,7 @@ function pointedDirectory(base, file, prefix) {
       return null;
     }
   }
-  return fs.realpathSync.native(current);
+  return { directory: fs.realpathSync.native(current), climbs };
 }
 
 // Whether the back pointer in a linked worktree's git directory names the .git
@@ -1883,7 +1895,8 @@ function namesBack(gitDir, dotGit) {
 // run only where no commit can change the config git reads. Accepted are a
 // .git folder, a linked worktree and a submodule, each with its git directory
 // and common directory at or below a ".git" folder, which git never writes
-// from a commit, and reached without a symbolic link. Returns why a repository
+// from a commit, and reached without a symbolic link. A .git file may name
+// neither of the two inside the work tree. Returns why a repository
 // is refused and what to do about it, or null. No reason names a config value
 // or a URL of the repository.
 function layoutRefusal(repoPath, ownInclude) {
@@ -1905,18 +1918,34 @@ function layoutRefusal(repoPath, ownInclude) {
     return "its .git is a symbolic link; put the git directory itself in its place";
   }
   const pointerFile = !entry.isDirectory();
-  const gitDir = pointerFile ? pointedDirectory(root, dotGit, "gitdir: ") : dotGit;
-  if (gitDir === null) {
+  const gitPointer = pointerFile ? pointedDirectory(root, dotGit, "gitdir: ") : { directory: dotGit };
+  if (gitPointer === null) {
     return "its .git file reaches the git directory through a symbolic link; write the real path into the file";
   }
+  if (gitPointer.climbs) {
+    return "its .git file goes back up with .. after a folder name; write the real path into the file";
+  }
+  const gitDir = gitPointer.directory;
   const commonFile = path.join(gitDir, "commondir");
-  const commonDir = lstat(commonFile) ? pointedDirectory(gitDir, commonFile, "") : gitDir;
-  if (commonDir === null) {
+  const commonPointer = lstat(commonFile) ? pointedDirectory(gitDir, commonFile, "") : { directory: gitDir };
+  if (commonPointer === null) {
     return "its commondir file reaches the common directory through a symbolic link; write the real path into the file";
   }
+  if (commonPointer.climbs) {
+    return "its commondir file goes back up with .. after a folder name; write the real path into the file";
+  }
+  const commonDir = commonPointer.directory;
   // what was read here has to be what git reads
   if (ask("--absolute-git-dir") !== gitDir || ask("--git-common-dir") !== commonDir) {
     return "git reads another git directory than its .git and commondir files name; check those two files";
+  }
+
+  // before the shapes: a ".git" folder above the work tree says nothing about
+  // what a commit can write below it
+  const worktree = path.join(root, path.sep);
+  const inWorktree = (directory) => path.join(directory, path.sep).startsWith(worktree);
+  if (pointerFile && (inWorktree(gitDir) || inWorktree(commonDir))) {
+    return "its .git file leads to a git directory or common directory inside its work tree, where a commit can write; move the git directory out of the work tree";
   }
 
   if (!pointerFile) {

@@ -285,6 +285,10 @@ const EXPECTED_CONFIG_ARGS = [
   "-c",
   "safe.bareRepository=explicit",
   "-c",
+  "core.protectHFS=true",
+  "-c",
+  "core.protectNTFS=true",
+  "-c",
   "core.fsmonitor=false",
   "-c",
   `core.hooksPath=${os.devNull}`,
@@ -302,7 +306,7 @@ const EXPECTED_CONFIG_ARGS = [
   "maintenance.auto=false"
 ];
 
-test("gitHardening for a non-fetching call: nine config pairs, six env switches", () => {
+test("gitHardening for a non-fetching call: eleven config pairs, six env switches", () => {
   assert.deepEqual(gitHardening({ fetching: false }), {
     configArgs: EXPECTED_CONFIG_ARGS,
     env: {
@@ -2068,6 +2072,11 @@ const LAYOUT_REFUSALS = {
   pointerLink: "its .git file reaches the git directory through a symbolic link; write the real path into the file",
   commondirLink:
     "its commondir file reaches the common directory through a symbolic link; write the real path into the file",
+  pointerClimbs: "its .git file goes back up with .. after a folder name; write the real path into the file",
+  commondirClimbs: "its commondir file goes back up with .. after a folder name; write the real path into the file",
+  inside:
+    "its .git file leads to a git directory or common directory inside its work tree, where a commit can write; " +
+    "move the git directory out of the work tree",
   otherGitDir: "git reads another git directory than its .git and commondir files name; check those two files",
   commondir: "its .git folder has a commondir file that names another folder; remove that file",
   location:
@@ -2177,7 +2186,7 @@ test("sync starts no merge of a partial clone whose git directory lies in the wo
     const sync = await run(["sync", workspace, "--json"], env);
     assert.equal(sync.code, 1, sync.out);
     const [row] = jsonRun(sync.out).results;
-    assert.equal(row.error, layoutRefusal(repoPath, "separate"));
+    assert.equal(row.error, layoutRefusal(repoPath, "inside"));
     assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), before);
     assert.deepEqual(requests, []);
   });
@@ -2205,22 +2214,67 @@ test("sync reports a clone with a linked config even with nothing to merge", asy
   assert.equal(row.error, layoutRefusal(repo.repoPath, "config"));
 });
 
-// Two layouts in which the commit being merged changes the config git reads:
+// Layouts in which the commit being merged changes the config git reads:
 // `arrange` sets the layout up on a fresh clone and pushes the upstream commit
-// that carries [probe] value = from-commit into that config.
+// after which git reads [probe] value = from-commit. It may move the folder to
+// sync, by setting repo.repoPath.
+// The git directory moves to meta/ in the worktree, and upstream tracks a
+// config there.
+function trackConfigInGitDirInWorktree(repo) {
+  const config = fs.readFileSync(path.join(repo.repoPath, ".git", "config"), "utf8");
+  fs.mkdirSync(path.join(repo.seedPath, "meta"));
+  fs.writeFileSync(path.join(repo.seedPath, "meta", "config"), `${config}[probe]\n\tvalue = from-commit\n`, "utf8");
+  git(repo.seedPath, ["add", "meta/config"]);
+  git(repo.seedPath, ["commit", "-m", "config"]);
+  git(repo.seedPath, ["push", "origin", "main"]);
+  moveGitDir(repo.repoPath, "meta");
+  fs.appendFileSync(path.join(repo.repoPath, "meta", "info", "exclude"), "/meta/\n");
+}
+
 const COMMIT_WRITABLE_LAYOUTS = [
+  ["a .git file that names a folder of the worktree", "inside", trackConfigInGitDirInWorktree],
   [
-    "a .git file that names a folder of the worktree",
-    "separate",
+    "the same in a folder that itself lies below a .git/modules folder",
+    "inside",
     (repo) => {
-      const config = fs.readFileSync(path.join(repo.repoPath, ".git", "config"), "utf8");
-      fs.mkdirSync(path.join(repo.seedPath, "meta"));
-      fs.writeFileSync(path.join(repo.seedPath, "meta", "config"), `${config}[probe]\n\tvalue = from-commit\n`, "utf8");
-      git(repo.seedPath, ["add", "meta/config"]);
-      git(repo.seedPath, ["commit", "-m", "config"]);
+      const moved = path.join(path.dirname(repo.repoPath), "ws", ".git", "modules", "victim");
+      fs.mkdirSync(path.dirname(moved), { recursive: true });
+      fs.renameSync(repo.repoPath, moved);
+      repo.repoPath = moved;
+      trackConfigInGitDirInWorktree(repo);
+    }
+  ],
+  [
+    "a .git file that goes back up through a tracked folder the commit turns into a link",
+    "pointerClimbs",
+    (repo) => {
+      const root = path.dirname(repo.repoPath);
+      const main = path.join(root, "main");
+      fs.renameSync(repo.repoPath, main);
+      fs.mkdirSync(path.join(repo.seedPath, "sub"));
+      fs.writeFileSync(path.join(repo.seedPath, "sub", ".keep"), "", "utf8");
+      git(repo.seedPath, ["add", "sub"]);
+      git(repo.seedPath, ["commit", "-m", "folder"]);
       git(repo.seedPath, ["push", "origin", "main"]);
-      moveGitDir(repo.repoPath, "meta");
-      fs.appendFileSync(path.join(repo.repoPath, "meta", "info", "exclude"), "/meta/\n");
+      git(main, ["pull", "--quiet", "--ff-only"]);
+      repo.repoPath = addFeatureWorktree(main, path.join(root, "victim"));
+      fs.writeFileSync(
+        path.join(repo.repoPath, ".git"),
+        "gitdir: sub/../../main/.git/worktrees/victim\n",
+        "utf8"
+      );
+
+      // where the same path leads once `sub` is a link: another git directory
+      const other = path.join(root, "other", "main", ".git");
+      fs.cpSync(path.join(main, ".git"), other, { recursive: true });
+      git(root, ["config", "--file", path.join(other, "config"), "probe.value", "from-commit"]);
+      fs.mkdirSync(path.join(root, "other", "deep", "dir"), { recursive: true });
+
+      fs.rmSync(path.join(repo.seedPath, "sub"), { recursive: true });
+      fs.symlinkSync(path.join("..", "other", "deep", "dir"), path.join(repo.seedPath, "sub"));
+      git(repo.seedPath, ["add", "-A", "sub"]);
+      git(repo.seedPath, ["commit", "-m", "link"]);
+      git(repo.seedPath, ["push", "origin", "main"]);
     }
   ],
   [
@@ -2263,16 +2317,16 @@ for (const [label, reason, arrange] of COMMIT_WRITABLE_LAYOUTS) {
           git(repo.repoPath, ["config", "remote.origin.promisor", "true"]);
         }
         arrange(repo);
-        return { root, repo };
+        return repo;
       };
-      const control = prepare().repo.repoPath;
+      const control = prepare().repoPath;
       await gitControl(control, ["fetch", "--quiet"]);
       await gitControl(control, ["merge", "--ff-only", "refs/remotes/origin/main"]);
       assert.equal((await gitControl(control, ["config", "--get", "probe.value"])).trim(), "from-commit");
 
-      const { root, repo } = prepare();
+      const repo = prepare();
       const before = git(repo.repoPath, ["rev-parse", "HEAD"]).trim();
-      const sync = await run(["sync", root, "--only", "/^victim$/", "--json"]);
+      const sync = await run(["sync", path.dirname(repo.repoPath), "--only", "/^victim$/", "--json"]);
       assert.equal(sync.code, 1, sync.out);
       assert.equal(jsonRun(sync.out).results[0].error, layoutRefusal(repo.repoPath, reason));
       assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), before);
@@ -2385,7 +2439,27 @@ const REPOSITORY_LAYOUTS = [
     },
     null
   ],
+  [
+    "a linked worktree inside the clone with relative pointers",
+    ({ repoPath }) => {
+      git(repoPath, ["config", "worktree.useRelativePaths", "true"]);
+      return addWorktree(repoPath, path.join(repoPath, "trees", "other"));
+    },
+    null
+  ],
   ["a submodule", ({ repoPath }) => addSubmodule(repoPath), null],
+  [
+    "a nested submodule",
+    ({ repoPath }) => {
+      const inner = cloneAgain(repoPath);
+      git(inner, ["-c", "protocol.file.allow=always", "submodule", "add", `${repoPath}-origin.git`, "sub"]);
+      git(inner, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "sub"]);
+      git(repoPath, ["-c", "protocol.file.allow=always", "submodule", "add", inner, "outer"]);
+      git(repoPath, ["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive"]);
+      return path.join(repoPath, "outer", "sub");
+    },
+    null
+  ],
   [
     "a submodule of a linked worktree",
     ({ repoPath }) => {
@@ -2527,6 +2601,27 @@ const REPOSITORY_LAYOUTS = [
     "commondirLink"
   ],
   [
+    "a commondir file that goes back up after a folder name",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      const through = `${path.join(repoPath, ".git", "worktrees")}/..`;
+      fs.writeFileSync(path.join(worktreeGitDir(repoPath, worktree), "commondir"), `${through}\n`, "utf8");
+      return worktree;
+    },
+    "commondirClimbs"
+  ],
+  [
+    "a linked worktree whose commondir file names a folder of its worktree",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      const meta = path.join(worktree, "meta");
+      fs.cpSync(path.join(repoPath, ".git"), meta, { recursive: true });
+      fs.writeFileSync(path.join(worktreeGitDir(repoPath, worktree), "commondir"), `${meta}\n`, "utf8");
+      return worktree;
+    },
+    "inside"
+  ],
+  [
     "a commondir file in the .git folder that names a folder of the worktree",
     ({ repoPath }) => {
       fs.cpSync(path.join(repoPath, ".git"), path.join(repoPath, "meta"), { recursive: true });
@@ -2566,7 +2661,7 @@ const REPOSITORY_LAYOUTS = [
       fs.cpSync(meta, common, { recursive: true });
       fs.writeFileSync(path.join(meta, "commondir"), `${common}\n`, "utf8");
     },
-    "location"
+    "inside"
   ],
   [
     "a worktree of a bare repository",
@@ -2594,7 +2689,7 @@ const REPOSITORY_LAYOUTS = [
   [
     "a .git file that names a folder of the worktree",
     ({ repoPath }) => moveGitDir(repoPath, "meta"),
-    "separate"
+    "inside"
   ],
   [
     "a git directory beside the clone, as with --separate-git-dir",
@@ -2603,12 +2698,12 @@ const REPOSITORY_LAYOUTS = [
   ],
   [
     "a git directory below a .git folder, not under modules",
-    ({ repoPath }) => moveGitDir(repoPath, path.join("nested", ".git", "dir")),
+    ({ repoPath }) => moveGitDir(repoPath, path.join(`${repoPath}-nested`, ".git", "dir")),
     "separate"
   ],
   [
     "a git directory below a folder whose name only ends in .git/modules",
-    ({ repoPath }) => moveGitDir(repoPath, path.join("repo.git", "modules", "dir")),
+    ({ repoPath }) => moveGitDir(repoPath, path.join(`${repoPath}-repo.git`, "modules", "dir")),
     "separate"
   ],
   [
