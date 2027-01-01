@@ -1011,6 +1011,48 @@ describe("runAction changed-files-only", () => {
     expect(cli.slice(cli.indexOf("--") + 1)).toEqual(["café.md", " lead.md"]);
   });
 
+  it.each<[string | undefined, boolean]>([
+    [undefined, false],
+    ["true", true],
+    ["false", false],
+    ["", false],
+  ])(
+    "takes %j as changed-files-only=%s on a pull request",
+    (value, changed) => {
+      const h = harness({
+        event: prEvent(SHA_A, SHA_B),
+        git: { stdout: "a.md\0" },
+        cli: { stdout: cleanJson },
+      });
+      const env = { ...prEnv, INPUT_CHANGED_FILES_ONLY: value };
+      expect(runAction(env, h.deps)).toBe(0);
+      expect(h.calls.map((c) => c.cmd === "git")).toEqual(
+        changed ? [true, false] : [false],
+      );
+      const cli = h.calls[h.calls.length - 1].args;
+      expect(cli.slice(cli.indexOf("--") + 1)).toEqual([
+        changed ? "a.md" : ".",
+      ]);
+    },
+  );
+
+  it.each(["yes", "on", "1", "0", "True", "TRUE", "False", " true", "false\n"])(
+    "refuses changed-files-only %j with 2 before anything is scanned",
+    (value) => {
+      const h = harness({
+        event: prEvent(SHA_A, SHA_B),
+        git: { stdout: "a.md\0" },
+        cli: { stdout: cleanJson },
+      });
+      const env = { ...prEnv, INPUT_CHANGED_FILES_ONLY: value };
+      expect(runAction(env, h.deps)).toBe(2);
+      expect(h.calls).toEqual([]);
+      expect(h.out.join("")).toBe(
+        `::error title=slop-detector::invalid changed-files-only "${value.replace("\n", "%0A")}": expected one of true, false\n`,
+      );
+    },
+  );
+
   it("rejects a non-sha base with 2 and never calls git", () => {
     const h = harness({ event: prEvent("--output=x", SHA_B) });
     expect(runAction(prEnv, h.deps)).toBe(2);
@@ -1143,6 +1185,15 @@ describe("runAction output with control characters", () => {
           INPUT_SEVERITY_THRESHOLD: "blo\u0085ck",
         }),
       '::error title=slop-detector::invalid severity-threshold "blo\\u0085ck": expected one of block, warn, info',
+    ],
+    [
+      "a refused changed-files-only value",
+      () =>
+        written(harness({}), {
+          GITHUB_WORKSPACE: "/w/repo",
+          INPUT_CHANGED_FILES_ONLY: "tr\x1bu\u0085e",
+        }),
+      '::error title=slop-detector::invalid changed-files-only "tr\\x1bu\\u0085e": expected one of true, false',
     ],
     [
       "the no-changed-files line",
