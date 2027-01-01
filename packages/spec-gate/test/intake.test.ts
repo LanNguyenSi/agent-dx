@@ -2725,6 +2725,66 @@ it("an attachment that reports a small size is still stopped at the limit", asyn
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
+// The name is swapped right after the open of it, so everything that is read
+// or checked has to come from the descriptor that open returned.
+it.each([
+  ["source becomes a link", "ticket.txt", "link"],
+  ["attachment becomes a link", "shot.png", "link"],
+  ["attachment becomes a directory", "shot.png", "directory"],
+])(
+  "a %s after the open: what was opened is recorded",
+  async (_label, swapped, becomes) => {
+    const fx = await makeFixture();
+    writeTicket(fx.repo);
+    const attached = Buffer.from("the attachment that was opened\n");
+    fs.writeFileSync(path.join(fx.repo, "shot.png"), attached);
+    fs.writeFileSync(path.join(fx.repo, "other"), "something else\n");
+    const name = path.join(fx.repo, swapped);
+    const real = fs.openSync;
+    let swaps = 0;
+    const spy = vi.spyOn(fs, "openSync").mockImplementation(((
+      ...args: Parameters<typeof fs.openSync>
+    ) => {
+      const fd = real(...args);
+      if (args[0] === name && swaps === 0) {
+        swaps += 1;
+        fs.renameSync(name, `${name}.opened`);
+        if (becomes === "link") fs.symlinkSync("other", name);
+        else fs.mkdirSync(name);
+      }
+      return fd;
+    }) as typeof fs.openSync);
+    try {
+      await intakeFile({
+        sourcePath: path.join(fx.repo, "ticket.txt"),
+        id: "sg-swap",
+        repo: fx.repo,
+        remote: "origin",
+        attach: [path.join(fx.repo, "shot.png")],
+        raw: true,
+        check: false,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(swaps).toBe(1);
+    expect(
+      fs.readFileSync(
+        path.join(fx.repo, "specs", "sg-swap", "source", "ticket.md"),
+        "utf8",
+      ),
+    ).toBe(TICKET);
+    expect(readMeta(fx.repo, "sg-swap").attachments).toEqual([
+      {
+        name: "shot.png",
+        sha256: sha256(attached),
+        size: attached.length,
+        type: "image/png",
+      },
+    ]);
+  },
+);
+
 it("an attachment that is a directory is refused and writes nothing", async () => {
   const fx = await makeFixture();
   const ticket = writeTicket(fx.repo);
