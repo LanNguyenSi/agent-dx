@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-01
+
 ### Changed
 
 - **The composite action refuses a `changed-files-only` value it does not know.** It accepts exactly `true` and `false`, and an empty value means `false`. Anything else fails the step with exit 2, before anything is scanned, with an error that names the input, the value and the accepted values. Upgrade note: `yes`, `on`, `1` and `True` passed as text ran a full scan until now and fail from here on; write `true` to scan only the files changed in the pull request, or `false` for the full `path`.

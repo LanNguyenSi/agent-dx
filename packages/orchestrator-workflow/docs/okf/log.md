@@ -1,5 +1,7 @@
 # Bundle log
 
+- 2027-01-01T12:04:45Z, Re-stamped for the 0.71.0 release: version pins and changelog headings only, no statement changed. Re-stamped: install-fence-mechanics.md, model-preselection.md, review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md.
+
 - 2027-01-01T08:56:20Z, Checked the docs against the lower input limit of the two validators and the named run check --close; every statement holds. Re-stamped: install-fence-mechanics.md, model-preselection.md, operator-install-and-registry.md, review-gate-and-waivers.md, run-state-lifecycle-and-markers.md, subagent-contracts-superset.md.
 
 - 2026-12-31T13:59:24Z, Re-stamped for the 0.70.0 release: version pins and changelog headings only, no statement changed.
