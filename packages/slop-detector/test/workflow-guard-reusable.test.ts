@@ -80,6 +80,11 @@ describe("workflow-guard reusable workflow: Validate ref and config inputs", () 
       PINNED_REPO: "${{ job.workflow_repository }}",
       PINNED_REF: "${{ job.workflow_ref }}",
     });
+    // No later step may run, or hide a failure, after a refusal.
+    for (const later of job.steps.slice(1)) {
+      expect(later).not.toHaveProperty("if");
+      expect(later).not.toHaveProperty("continue-on-error");
+    }
   });
 
   it.each<[string, Record<string, string>]>([
@@ -100,6 +105,12 @@ describe("workflow-guard reusable workflow: Validate ref and config inputs", () 
       { PINNED_REF: refOf(`refs/heads/x@${SHA}`) },
       BAD_PIN,
     ],
+    ["text after the commit", { PINNED_REF: refOf(`${SHA}-x`) }, BAD_PIN],
+    [
+      "a workflow file in a subdirectory",
+      { PINNED_REF: `${REPO}/.github/workflows/sub/x.yml@${SHA}` },
+      BAD_PIN,
+    ],
     ["a pin of another commit", { PINNED_REF: refOf(OTHER_SHA) }, BAD_PIN],
     [
       "a foreign repository",
@@ -115,12 +126,18 @@ describe("workflow-guard reusable workflow: Validate ref and config inputs", () 
     ["a non-hex commit", { PINNED_SHA: "g".repeat(40) }, BAD_SHA],
     ["an empty repository", { PINNED_REPO: "" }, BAD_REPO],
     ["a repository without an owner", { PINNED_REPO: "agent-dx" }, BAD_REPO],
+    [
+      "a repository with a third path segment",
+      { PINNED_REPO: `${REPO}/x`, PINNED_REF: refOf(SHA, `${REPO}/x`) },
+      BAD_REPO,
+    ],
     ["a non-hex ref", { INPUT_REF: "master" }, BAD_REF],
     ["a different ref", { INPUT_REF: OTHER_SHA }, OTHER_REF],
     ["an absolute config", { INPUT_CONFIG: "/etc/slop.yml" }, BAD_CONFIG],
     ["a config that is '..'", { INPUT_CONFIG: ".." }, BAD_CONFIG],
     ["a config leading out", { INPUT_CONFIG: "../slop.yml" }, BAD_CONFIG],
     ["a config with '..' inside", { INPUT_CONFIG: "a/../b.yml" }, BAD_CONFIG],
+    ["a config with another character", { INPUT_CONFIG: "a;b" }, BAD_CONFIG],
     ["a config starting with '-'", { INPUT_CONFIG: "-slop.yml" }, BAD_CONFIG],
   ])("refuses %s", (_name, env, message) => {
     const res = runStep(env);

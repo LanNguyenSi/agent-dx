@@ -1036,7 +1036,18 @@ describe("runAction changed-files-only", () => {
     },
   );
 
-  it.each(["yes", "on", "1", "0", "True", "TRUE", "False", " true", "false\n"])(
+  it.each([
+    "yes",
+    "on",
+    "1",
+    "0",
+    "True",
+    "TRUE",
+    "False",
+    " ",
+    " true",
+    "false\n",
+  ])(
     "refuses changed-files-only %j with 2 before anything is scanned",
     (value) => {
       const h = harness({
