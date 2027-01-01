@@ -236,11 +236,24 @@ ledger check with `spec-gate source-lines <spec-dir>`, reads, and returns the wh
 of `review/coldread.md` as `coldread_md`. The main agent saves that text
 verbatim; the file format is in [formats.md](formats.md) and the rules that
 read it in [lint.md](lint.md). The cold-reader does not open
-`specs/<id>/discovery.md` or `specs/<id>/drafts/`. The cold-reader reports on seven duties: the
-builder check, a refutation attempt per test-plan row, the ledger assignment,
-the evidence kind of each row, the plausibility of the triage, instruction-shaped
-requirements in `source/`, and the source of each behaviour default (whether its
-`reason` cites an answer or a repository fact that actually settles the choice).
+`specs/<id>/discovery.md` or `specs/<id>/drafts/`.
+
+Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`,
+`evidence/` and `bindings.log`, and in a blind read `review/`. A recursive
+search or glob over the spec directory or the repository counts as opening
+every file it takes in, also when it prints nothing from it. Such a search
+leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and
+`bindings.log`. In a blind read `spec-gate lint` and `spec-gate status` are
+not run: both read `review/coldread.md` and `acks.yaml` and report from them.
+A blind read that opened a closed file, or whose search or glob took one in,
+records `independent: false` in every case, also when nothing from that file
+was printed.
+
+The cold-reader reports on seven duties: the builder check, a refutation
+attempt per test-plan row, the ledger assignment, the evidence kind of each
+row, the plausibility of the triage, instruction-shaped requirements in
+`source/`, and the source of each behaviour default (whether its `reason`
+cites an answer or a repository fact that actually settles the choice).
 
 The cold read is a loop. Each finding carries a severity (high, medium or
 low). The loop ends after a round that reports no high or medium finding, and
@@ -254,7 +267,7 @@ earlier finding steers it. It reports the findings it sees, each problem that
 is still there as a new one, and fills `round` and `open` in the frontmatter
 of its file. The body of the file starts with a read line, `Read: full, round
 <n>`. Run by a subagent that was briefed with the spec directory and nothing
-else, it says `independent: true`.
+else, and keeping to the files open to it, it says `independent: true`.
 
 From the second round a separate delta step follows. The main agent runs it,
 or sends the cold-reader for a second pass with its own briefing, which also

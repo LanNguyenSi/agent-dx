@@ -32,6 +32,16 @@ and names the round number.
   with no commentary; neither it nor the archived round is author context.
 - Do not open `specs/<id>/discovery.md` or anything under `specs/<id>/drafts/`:
   they are author context.
+- Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`,
+  `evidence/` and `bindings.log`, and in a blind read `review/`. Of the spec
+  directory you open only what the first item of this list names and, in the
+  delta step, what the item on the delta step names.
+- A recursive search or glob over the spec directory or the repository counts
+  as opening every file it takes in, also when it prints nothing from it.
+  Such a search leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`,
+  `evidence/` and `bindings.log`.
+- In a blind read `spec-gate lint` and `spec-gate status` are not run: both
+  read `review/coldread.md` and `acks.yaml` and report from them.
 - Nothing from the author's conversation, drafts or discovery notes. If your
   briefing held any of that, you are not independent (see Independence).
 
@@ -132,8 +142,13 @@ draft notes, no discovery record, no conversation with the author, and no
 earlier cold read. Set `independent: false` when it held any of that, when
 you opened anything below `review/`, or when the main agent runs the blind
 read itself. The delta step is given the archived previous round and the diff
-by design; that does not change the value the blind read set. `false` is
-allowed; it is recorded and reported, and it is never hidden.
+by design; that does not change the value the blind read set.
+
+A blind read that opened a closed file, or whose search or glob took one in,
+records `independent: false` in every case, also when nothing from that file
+was printed.
+
+`false` is allowed; it is recorded and reported, and it is never hidden.
 
 ## Stop conditions
 

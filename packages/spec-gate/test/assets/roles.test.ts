@@ -1182,6 +1182,31 @@ describe("the cold-reader duties", () => {
     expect(text).toContain("Set `independent: false`");
   });
 
+  it.each([
+    "Closed to the cold-reader are `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`, and in a blind read `review/`.",
+    "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
+    "Such a search leaves out `review/`, `discovery.md`, `drafts/`, `acks.yaml`, `evidence/` and `bindings.log`.",
+    "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
+    "A blind read that opened a closed file, or whose search or glob took one in, records `independent: false` in every case, also when nothing from that file was printed.",
+  ])("the role, step [6] and the roles doc say: %s", (sentence) => {
+    for (const text of [
+      read(roleFile("cold-reader")),
+      read(SKILL)
+        .split(/^### /m)
+        .find((p) => p.startsWith("[6]")) ?? "",
+      read(ROLES_DOC),
+    ]) {
+      expect(text.replace(/\s+/g, " ")).toContain(sentence);
+    }
+  });
+
+  it("the Independence section holds the value for a search of a closed file", () => {
+    const sec = section(read(roleFile("cold-reader")), "Independence") ?? "";
+    expect(sec.replace(/\s+/g, " ")).toContain(
+      "records `independent: false` in every case, also when nothing from that file was printed.",
+    );
+  });
+
   it("the cold-reader does not open the discovery record or the drafts", () => {
     const text = read(roleFile("cold-reader")).replace(/\s+/g, " ");
     expect(text).toContain(

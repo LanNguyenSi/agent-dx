@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The cold-reader role, the skill and the roles page say that a recursive
+  search or glob counts as opening every file it takes in, close `acks.yaml`,
+  `evidence/` and `bindings.log` to the reader, keep `spec-gate lint` and
+  `spec-gate status` out of a blind read, and have a blind read that took in a
+  closed file record `independent: false`, also when nothing was printed.
+  Installed copies change when `spec-gate init` is run again.
+- The README names `intake github` where it says how the host token is read,
+  and says that the connect, headers and body limits of the HTTP client of
+  Node apply beside `SPEC_GATE_GITHUB_TIMEOUT`.
 - Two runs that change one spec directory can no longer overwrite each other
   silently: `answer`, `bind`, `lint-ack`, `triage`, `propose` and
   `coldread archive` take the lock file `.<name>.spec-gate-lock` beside the

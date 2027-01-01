@@ -154,11 +154,14 @@ spec-gate init [--harness <list>] [--target-dir <dir>] [--force] [--agents-md]
 ```
 
 `--default-ref` takes the full name of the remote-tracking ref, for example
-`refs/remotes/origin/main`. The token for `approve-check`, `closure`, `doctor`
-and `init` with its host flags is read from the environment variable
-`GITHUB_TOKEN` only; no option takes it. The
-time one request to the host may take is 10 seconds, set with
-`SPEC_GATE_GITHUB_TIMEOUT`. After
+`refs/remotes/origin/main`. The token for `approve-check`, and for `closure`,
+`doctor` and `init` with their host flags, is read from the environment
+variable `GITHUB_TOKEN` only; no option takes it. `intake github` reads it from
+there too and, without one, reads a public issue unauthenticated. The time one
+request to the host may take is 10 seconds, set with
+`SPEC_GATE_GITHUB_TIMEOUT` (whole seconds from 1 to 3600). The connect, headers
+and body limits of the HTTP client of Node apply as well: a higher value does
+not raise them, a lower one still ends the request. After
 the merge, `spec-gate approve-check --merged` checks that the spec on the
 default branch is the one that was approved.
 
