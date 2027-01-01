@@ -185,8 +185,8 @@ async function withProposal(
 
 /**
  * The run of `attempt`, unless one of its outputs or its report holds the
- * token (see `runHoldsToken` in `src/terminal-text.ts`): then nothing of the run is passed on
- * and the exit code is 2. The line says whether the install was reached.
+ * token (see `runHoldsToken` in `src/terminal-text.ts`): then nothing of the
+ * run is passed on and the exit code is 2. The line says whether the install was reached.
  */
 function withoutToken(attempt: Attempt, token: string): InitRun {
   const { run, report } = attempt;
