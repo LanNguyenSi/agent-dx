@@ -174,13 +174,19 @@ the line holds none of them raw and still parses to the original values.
 
 It exits `0` when the briefing has no finding (warnings do not count), `1`
 when it has at least one, and `2` for an input or usage problem: an
-unreadable briefing file, a briefing over 8 MiB from a file or stdin, a briefing that is empty, not valid YAML or not a
+unreadable briefing file, a briefing over 256 KiB (262144 bytes) from a file
+or stdin, a briefing that is empty, not valid YAML or not a
 mapping, an unreadable or malformed rules file, an unrecognized `--format`
 value, a missing `<file>` argument, an unknown option, or an excess
-positional argument. Under `--format json`, an unreadable or oversized input, an unparsable
-briefing and a bad rules file print the JSON object with `valid: false`; the
-other usage errors print plain text to stderr only. A message of the option
-parser itself (an unknown option, an excess argument), of this command or of
+positional argument. The 256 KiB bound is put on the read of the briefing
+itself, before any parsing of it, so a deeply nested input or one with very
+many keys of several MiB ends the same way and in bounded time; the message
+names the limit that applied, and the rules file keeps the kit-wide 8 MiB
+(Local rules). Under `--format json`, an unreadable or oversized input, an
+unparsable briefing and a bad rules file print the JSON object with
+`valid: false`; the other usage errors print plain text to stderr only. A
+message of the option parser itself (an unknown option, an excess argument), of
+this command or of
 any other command of the CLI, repeats the argument as it was given, with its
 control characters written as visible escapes like the other output; the
 parser's suggestion line ("Did you mean ...") is kept as it is (the exit

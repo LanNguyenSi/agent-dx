@@ -60,7 +60,7 @@ import type {
 } from "./operator-manifest.js";
 import type { UninstallReport } from "./uninstall.js";
 import { runUninstall } from "./uninstall.js";
-import { readTextBounded } from "./read-bounded.js";
+import { readTextBounded, readValidatorInputText } from "./read-bounded.js";
 import { SymlinkRefusedError, TargetFs } from "./target-fs.js";
 import {
   DOCTOR_TEST_LOCK_TIMEOUT_ENV,
@@ -1765,7 +1765,7 @@ const validateReviewReportCommand = program
 
     let raw: string;
     try {
-      raw = readTextBounded(file === "-" ? 0 : file, { allowStream: true });
+      raw = readValidatorInputText(file === "-" ? 0 : file);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const label = file === "-" ? "stdin" : file;
@@ -1908,7 +1908,7 @@ const validateBriefingCommand = program
 
     let raw: string;
     try {
-      raw = readTextBounded(file === "-" ? 0 : file, { allowStream: true });
+      raw = readValidatorInputText(file === "-" ? 0 : file);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const label = file === "-" ? "stdin" : file;

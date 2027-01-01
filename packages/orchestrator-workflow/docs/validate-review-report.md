@@ -53,8 +53,11 @@ offending source line. It exits `0` when the return is
 structurally valid, `1` when it is structurally invalid (a required field
 is missing or its value falls outside its enum, or the input is
 unparsable, empty, or not a mapping), and `2` for a usage error (an
-unreadable file, a file or stdin over 8 MiB, an unrecognized `--format` value, a missing `<file>`
-argument, an unknown option, or an excess positional argument).
+unreadable file, a file or stdin over 256 KiB (262144 bytes), an unrecognized `--format` value, a missing `<file>`
+argument, an unknown option, or an excess positional argument). The 256 KiB
+bound is put on the read of the reviewer return, before any parsing of it, so a
+deeply nested return or one with very many keys of several MiB ends the same way
+and in bounded time, and the message names the limit that applied.
 `--format json` governs the validation verdict only: a commander parsing
 error (missing argument, unknown option, excess arguments) or an
 unrecognized `--format` value itself still prints plain text to stderr

@@ -1739,12 +1739,22 @@ describe(
     const valid = stringifyYaml(briefing("implementer"));
     const invalid = stringifyYaml(without(briefing("implementer"), "goal"));
 
-    it.each(["file", "stdin", "rules file"])(
-      "exits 2 for a %s over the read limit, with the JSON envelope under --format json",
-      (source) => {
-        const padding = " ".repeat(8 * 1024 * 1024);
+    // The literals are pinned here, not read from the source: the point is
+    // that the input of the two validators ends at 256 KiB while every other
+    // read of the kit, this command's rules file included, ends at 8 MiB.
+    const INPUT_LIMIT = 262144;
+    const KIT_LIMIT = 8388608;
+
+    it.each([
+      ["file", INPUT_LIMIT, "256 KiB"],
+      ["stdin", INPUT_LIMIT, "256 KiB"],
+      ["rules file", KIT_LIMIT, "8 MiB"],
+    ] as const)(
+      "exits 2 for a %s over its read limit, with the JSON envelope under --format json",
+      (source, limitBytes, unit) => {
+        const padding = " ".repeat(limitBytes);
         const big = write(
-          "big",
+          `big-${limitBytes}`,
           source === "rules file"
             ? `{"rules": []}${padding}`
             : `${valid}${padding}`,
@@ -1755,7 +1765,7 @@ describe(
             : source === "file"
               ? [[big], undefined]
               : [["--rules", big, write("small.yaml", valid)], undefined];
-        const words = `${source === "stdin" ? "stdin" : big} is over the read limit of 8388608 bytes (8 MiB)`;
+        const words = `${source === "stdin" ? "stdin" : big} is over the read limit of ${limitBytes} bytes (${unit})`;
 
         const text = run(args, { input });
         expect(text.status).toBe(2);
@@ -1774,6 +1784,61 @@ describe(
             got: expect.stringContaining(words),
           },
         ]);
+      },
+    );
+
+    it.each(["file", "stdin"])(
+      "reads an input of exactly 262144 bytes from the %s and gives the verdict of its unpadded text",
+      (source) => {
+        const atLimit = `${valid}${"#".repeat(INPUT_LIMIT - Buffer.byteLength(valid) - 1)}\n`;
+        expect(Buffer.byteLength(atLimit)).toBe(INPUT_LIMIT);
+        const args =
+          source === "stdin" ? ["-"] : [write("at-limit.yaml", atLimit)];
+        const input = source === "stdin" ? atLimit : undefined;
+
+        const padded = run(args, { input });
+        const unpadded = run([write("plain.yaml", valid)]);
+        expect(padded.status).toBe(0);
+        expect(padded.stdout).toBe(unpadded.stdout);
+      },
+    );
+
+    // A nesting the parser cannot follow, inside the limit: an input problem,
+    // never a crash and never an unbounded wait.
+    it("ends with a documented verdict for a deeply nested input of exactly 262144 bytes", () => {
+      const deep = `x: ${"[".repeat(131_070)}`;
+      const atLimit = `${deep}${"#".repeat(INPUT_LIMIT - Buffer.byteLength(deep) - 1)}\n`;
+      expect(Buffer.byteLength(atLimit)).toBe(INPUT_LIMIT);
+      const started = Date.now();
+      const result = run([write("deep.yaml", atLimit)]);
+      expect(result.signal).toBeNull();
+      expect(result.status).toBe(2);
+      expect(result.stdout).toContain("expected valid YAML");
+      expect(Date.now() - started).toBeLessThan(10_000);
+    });
+
+    // Several MiB of the two shapes that made the old 8 MiB bound slow: the
+    // read refuses them, so no parser ever sees them.
+    it.each([
+      ["a deeply nested input", "x: " + "[".repeat(4 * 1024 * 1024)],
+      [
+        "a mapping with very many keys",
+        Array.from({ length: 300_000 }, (_, i) => `k${i}: v`).join("\n"),
+      ],
+    ] as const)(
+      "ends with the 256 KiB limit for %s of several MiB, in bounded time",
+      (shape, text) => {
+        expect(Buffer.byteLength(text)).toBeGreaterThan(2 * 1024 * 1024);
+        const file = write(`huge-${shape.length}.yaml`, text);
+        const started = Date.now();
+        const result = run([file]);
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(
+          `${file} is over the read limit of ${INPUT_LIMIT} bytes (256 KiB)`,
+        );
+        // The bound is generous on purpose: an input inside the old 8 MiB is
+        // parsed, and this one is not read at all past the limit.
+        expect(Date.now() - started).toBeLessThan(10_000);
       },
     );
 

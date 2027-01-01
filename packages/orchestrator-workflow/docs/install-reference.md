@@ -138,6 +138,9 @@ version is skipped before its entry is touched). The rules:
 ## Read limit
 
 Every command reads at most 8 MiB (8388608 bytes) from one file or from stdin.
+The input of `validate-briefing` and `validate-review-report` is bounded
+lower, at 256 KiB (262144 bytes), because their read is what must end before
+any parsing; every other read of theirs, a rules file included, keeps 8 MiB.
 The limit bounds the read, not what parsing an input inside it may need.
 A larger input is an error that names the file and the limit; it is never cut
 short and used. `init` and `apply` then exit `1` before writing anything, also
