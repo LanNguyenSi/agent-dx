@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { escapeJson } from "./terminal-text.js";
 
 /**
  * The version of this gate, read once from the `package.json` next to `dist`.
@@ -18,9 +19,14 @@ export function readGateVersion(): string {
   return cached;
 }
 
-/** The JSON text of a report, with the gate version as the last field. */
+/**
+ * The JSON text of a report, with the gate version as the last field. No
+ * control, format or separator character of a string stands in it as itself.
+ */
 export function reportJson(report: object): string {
-  return JSON.stringify({ ...report, gate_version: readGateVersion() });
+  return escapeJson(
+    JSON.stringify({ ...report, gate_version: readGateVersion() }),
+  );
 }
 
 /** One JSON report line: `reportJson`, newline included. */

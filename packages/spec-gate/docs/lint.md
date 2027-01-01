@@ -224,7 +224,8 @@ pattern (`.gitignore:3 (pattern *.log)`, `specs/.gitignore`,
 `.git/info/exclude`, or the user's global ignore file), and nothing is written.
 The fix is an exception after the rule, for example `!specs/*/bindings.log`
 (`!<root>/*/bindings.log` for a configured spec root; the last matching line of a file decides); the file name and the pattern are
-printed with control characters replaced and cut at 200 characters. A git that
+printed with control, format and line or paragraph separator characters
+replaced by `?` and cut at 200 characters. A git that
 cannot answer is a refusal with its code. The lint sees the other side of the
 same fault: see `log-ignored` under "Bindings log". `spec.md` is written first and `bindings.log` second: a
 run stopped between the two leaves a proposed spec without a log, which
@@ -841,7 +842,8 @@ without them.
   an ancestor of the new tip, so it is an error.
 - `spec-changes-config`: no path at or below `.spec-gate/` differs between the
   diff base and `HEAD`; one error per changed path, named `repo:<path>`
-  (control characters in a path print as `?`). The first path component is
+  (control, format and line or paragraph separator characters in a path print
+  as `?`). The first path component is
   compared without regard to case, after Unicode normalisation (NFC), so
   `.Spec-Gate/commands.yaml` counts: on a case-insensitive file system it is
   the same directory. The changed paths of the whole tree are listed and

@@ -58,6 +58,7 @@ import {
 } from "./host/stub.js";
 import { REMOTE_MAIN, SPEC_REL } from "./lint/git-helpers.js";
 import { scratch, validFiles } from "./lint/helpers.js";
+import { baselineEnvelope, draftRepo } from "./state/helpers.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -269,6 +270,102 @@ describe("spec-gate CLI", () => {
       expect(run.code).not.toBe(0);
       expect(run.stderr).toContain("no version");
     });
+  });
+});
+
+describe("spec-gate writes no raw control or format character of repository text", () => {
+  /** DEL, C1, two format characters (one astral), the two separators. */
+  const UNSAFE = "\u007f\u009b\u202e\u{e0041}\u2028\u2029";
+  /** Every character of the class but the newline and the tab. */
+  const RAW = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+  it(
+    "lint: an evidence envelope's selector and ci_run stand in the report as \\u escapes only",
+    { timeout: 60_000 },
+    async () => {
+      const selector = `zażółć ${UNSAFE}`;
+      const { repo } = await draftRepo();
+      const base = /^base_commit: (.*)$/m.exec(
+        fs.readFileSync(path.join(repo.spec, "spec.md"), "utf8"),
+      )![1]!;
+      const envelope = JSON.parse(baselineEnvelope(base, selector)) as object;
+      fs.writeFileSync(
+        path.join(repo.spec, "evidence/TP-2.jsonl"),
+        `${JSON.stringify({ ...envelope, producer: "ci", ci_run: selector })}\n`,
+      );
+      const run = await runCli([
+        "lint",
+        repo.spec,
+        "--repo",
+        repo.dir,
+        "--default-ref",
+        REMOTE_MAIN,
+      ]);
+      expect(run.stderr).not.toMatch(RAW);
+      expect(run.stdout.slice(0, -1)).not.toMatch(RAW);
+      expect(run.stdout).toContain(
+        "zażółć \\u007f\\u009b\\u202e\\udb40\\udc41\\u2028\\u2029",
+      );
+      const report = JSON.parse(run.stdout) as {
+        errors: { message: string }[];
+        warnings: { message: string }[];
+      };
+      const messages = [...report.errors, ...report.warnings].map(
+        (f) => f.message,
+      );
+      // `JSON.parse` gives the characters back: the finding quotes the selector.
+      expect(messages).toContainEqual(
+        expect.stringContaining(`carries selector "zażółć `),
+      );
+      expect(messages.join("\n")).toContain("\u009b\u202e");
+    },
+  );
+
+  it(
+    "doctor and propose: a .gitignore rule with such characters is named with none of them",
+    { timeout: 60_000 },
+    async () => {
+      const { repo } = await draftRepo();
+      await repo.commit(
+        { ".gitignore": `bindings.lo[g${UNSAFE}]\n` },
+        "ignore",
+      );
+      const git = ["--repo", repo.dir, "--default-ref", REMOTE_MAIN];
+      const doctor = await runCli(["doctor", ...git]);
+      const propose = await runCli(["propose", repo.spec, ...git]);
+      expect(doctor.stdout).toContain("pattern bindings.lo[g??????]");
+      expect(propose.stderr).toContain("pattern bindings.lo[g??????]");
+      for (const run of [doctor, propose]) {
+        expect(run.stdout).not.toMatch(RAW);
+        expect(run.stderr).not.toMatch(RAW);
+      }
+    },
+  );
+
+  it.each([
+    [
+      "the parser's own error",
+      1,
+      [`zażółć${UNSAFE}`],
+      "unknown command 'zażółć\\u{7F}\\u{9B}\\u{202E}\\u{E0041}\\u{2028}\\u{2029}'",
+    ],
+    [
+      "a refusal of a verb",
+      2,
+      ["lint-ack", `no-such-${UNSAFE}`, "unproven", "TP-2", "--reason", "r"],
+      "no-such-\\u{7F}\\u{9B}\\u{202E}\\u{E0041}\\u{2028}\\u{2029} is not a directory",
+    ],
+    [
+      "C0 controls, a newline and a tab kept",
+      1,
+      ["a\tb\nc\r\u0007\u001bd"],
+      "unknown command 'a\tb\nc\\u{D}\\u{7}\\u{1B}d'",
+    ],
+  ])("stderr shows %s with visible escapes", async (_n, code, args, shown) => {
+    const run = await runCli(args);
+    expect(run.code).toBe(code);
+    expect(run.stderr).toContain(shown);
+    expect(run.stderr).not.toMatch(RAW);
   });
 });
 
