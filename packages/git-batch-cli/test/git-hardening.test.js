@@ -351,6 +351,18 @@ test("gitHardening without an argument is the non-fetching form", () => {
 // PATH records the argument vector and the hardening-related environment the
 // process was started with.
 
+// The three questions the layout rule asks git before a checkout or merge.
+const LAYOUT_QUESTIONS = ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
+
+// A folder the layout rule accepts under the fake git, which answers those
+// questions with the folder and its .git.
+function fakeCheckout() {
+  const cwd = tmp("git-batch-fakegit-cwd-");
+  fs.mkdirSync(path.join(cwd, ".git"));
+  fs.writeFileSync(path.join(cwd, ".git", "config"), "", "utf8");
+  return cwd;
+}
+
 function installFakeGit() {
   const binDir = tmp("git-batch-fakegit-bin-");
   const logFile = path.join(binDir, "calls.log");
@@ -385,6 +397,7 @@ function installFakeGit() {
   const hookListFile = path.join(binDir, "hooklist");
   const hookExitFile = path.join(binDir, "hookexit");
   const hookErrFile = path.join(binDir, "hookerr");
+  const answerFile = (option) => path.join(binDir, `answer${option}`);
   // "${V-<unset>}" tells a variable set to "" from an unset one.
   const script = [
     "#!/bin/sh",
@@ -397,6 +410,14 @@ function installFakeGit() {
     ...vars.map((v) => `printf '${v}=%s\\n' "\${${v}-<unset>}"`),
     "echo END",
     `} >> "${logFile}"`,
+    // the layout questions: the repository (the -C argument) and its .git,
+    // unless the test wrote another answer
+    'case "$*" in',
+    `  *" rev-parse --show-toplevel") printf '%s\\n' "$2"; exit 0;;`,
+    ...["--absolute-git-dir", "--git-common-dir"].map(
+      (option) => `  *" rev-parse ${option}") cat "${answerFile(option)}" 2>/dev/null || printf '%s\\n' "$2/.git"; exit 0;;`
+    ),
+    "esac",
     // the hook listing call: answer from the files the test wrote
     'case " $* " in *" --name-only "*)',
     `  cat "${hookListFile}" 2>/dev/null; cat "${hookErrFile}" >&2 2>/dev/null;`,
@@ -420,9 +441,15 @@ function installFakeGit() {
       fs.writeFileSync(hookExitFile, String(exitCode));
       fs.writeFileSync(hookErrFile, stderrText);
     },
-    // Every call except the hook listing.
+    // Another answer to one layout question.
+    setAnswer(option, answer) {
+      fs.writeFileSync(answerFile(option), `${answer}\n`, "utf8");
+    },
+    // Every call except the hook listing and the layout questions.
     calls() {
-      return this.allCalls().filter((call) => !call.argv.includes("--name-only"));
+      return this.allCalls().filter(
+        (call) => !call.argv.includes("--name-only") && !call.argv.some((arg) => LAYOUT_QUESTIONS.includes(arg))
+      );
     },
     allCalls() {
       if (!fs.existsSync(logFile)) {
@@ -542,12 +569,14 @@ const SUBCOMMAND_CASES = [
 
 test("runGit starts every git process with the config pairs before the subcommand", async () => {
   await withFakeGit((fake) => {
-    const cwd = tmp("git-batch-fakegit-cwd-");
+    const cwd = fakeCheckout();
     for (const [, args] of SUBCOMMAND_CASES) {
       runGit(cwd, args);
     }
-    // every call that is not read-only has a hook listing of its own
-    assert.equal(fake.allCalls().length - fake.calls().length, 4);
+    // every call that is not read-only has a hook listing of its own, the
+    // read-only calls before them share one, and the layout questions of the
+    // merge and of the checkout, asked after a fetch or merge, each take one
+    assert.equal(fake.allCalls().filter((call) => call.argv.includes("--name-only")).length, 6);
     const calls = fake.calls();
     assert.equal(calls.length, SUBCOMMAND_CASES.length);
     SUBCOMMAND_CASES.forEach(([label, , started, env], index) => {
@@ -566,7 +595,7 @@ test("runGit starts every git process with the config pairs before the subcomman
 
 test("runGitAsync starts every git process with the config pairs before the subcommand", async () => {
   await withFakeGit(async (fake) => {
-    const cwd = tmp("git-batch-fakegit-cwd-");
+    const cwd = fakeCheckout();
     for (const [, args] of SUBCOMMAND_CASES) {
       await runGitAsync(cwd, args);
     }
@@ -851,9 +880,13 @@ test("a listing without hook keys means no hook switches", async () => {
 
 test("read-only calls share one listing; fetch, checkout and merge each take their own, and none outlives them", async () => {
   await withFakeGit(async (fake) => {
-    const cwd = tmp("git-batch-fakegit-cwd-");
+    const cwd = fakeCheckout();
+    // the listings and the calls that were asked for, without the layout questions
     const order = () =>
-      fake.allCalls().map((call) => (call.argv.includes("--name-only") ? "list" : call.argv.find((a) => !a.includes("=") && a !== "-c")));
+      fake
+        .allCalls()
+        .filter((call) => !call.argv.some((arg) => LAYOUT_QUESTIONS.includes(arg)))
+        .map((call) => (call.argv.includes("--name-only") ? "list" : call.argv.find((a) => !a.includes("=") && a !== "-c")));
     const last = () => fake.calls().at(-1).argv;
 
     fake.setHookListing(hookListing("hook.one.command"));
@@ -1149,7 +1182,7 @@ for (const [scope, key, setting] of CERTIFICATE_LISTINGS) {
   test(`certificate settings, both runners: ${key} in the ${scope} scope ${outcome}`, async () => {
     await withFakeGit(async (fake) => {
       fake.setHookListing(hookListing([scope, key]));
-      const cwd = tmp("git-batch-fakegit-cwd-");
+      const cwd = fakeCheckout();
       runGit(cwd, ["status", "--short"]);
       await runGitAsync(cwd, ["rev-parse", "HEAD"]);
       for (const subcommand of ["fetch", "merge", "checkout"]) {
@@ -2029,22 +2062,52 @@ async function withPartialClone({ sparse, include = true, gitDirInWorktree = fal
   }
 }
 
-function partialCloneRefusal(repoPath, reason) {
-  const [found, wayOut] = {
-    include: [
-      "its own config includes a file",
-      'remove the include, or move it to your global git config, for one folder with includeIf "gitdir:<folder>/"'
-    ],
-    link: ["its config or config.worktree is a symbolic link", "replace the link with a regular file"],
-    inside: [
-      "its config or config.worktree lies inside the worktree",
-      "move the git directory that holds it out of the worktree"
-    ]
-  }[reason];
+const LAYOUT_REFUSALS = {
+  workTree: "git uses another work tree than the scanned folder; remove that setting from its config",
+  dotGitLink: "its .git is a symbolic link; put the git directory itself in its place",
+  pointerLink: "its .git file reaches the git directory through a symbolic link; write the real path into the file",
+  commondirLink:
+    "its commondir file reaches the common directory through a symbolic link; write the real path into the file",
+  otherGitDir: "git reads another git directory than its .git and commondir files name; check those two files",
+  commondir: "its .git folder has a commondir file that names another folder; remove that file",
+  location:
+    "its git directory does not lie in the worktrees folder of its common directory; add the worktree again with git worktree add",
+  bare:
+    "its common directory is neither a .git folder nor the git directory of a submodule, " +
+    "as for a worktree of a bare repository; add the worktree from a clone with a .git folder",
+  back: "its git directory does not name its .git file back; run git worktree repair in it",
+  separate:
+    "its git directory is neither its .git folder nor below a .git/modules folder, " +
+    "as after --separate-git-dir; move the git directory back to .git",
+  config: "its config is a symbolic link or not a regular file; replace it with a regular file",
+  worktreeConfig:
+    "its config.worktree is a symbolic link or not a regular file; replace it with a regular file or remove it",
+  include:
+    'its own config includes a file; remove the include, or move it to your global git config, for one folder with includeIf "gitdir:<folder>/"'
+};
+
+function layoutRefusal(repoPath, reason) {
   return (
-    `${path.basename(repoPath)}: refusing to run git, its config has partial clone settings and ${found}, ` +
-    `so a fetch git starts during a checkout or merge could apply settings that arrived with the new commit; ${wayOut}`
+    `${path.basename(repoPath)}: refusing to run git, checkout and merge need a git directory ` +
+    `and config that no commit can change, and ${LAYOUT_REFUSALS[reason]}`
   );
+}
+
+// What git answers has to be what the pointer files say. Only a stand-in git
+// can answer otherwise for a folder that does not change meanwhile.
+for (const [option, what] of [["--absolute-git-dir", "git directory"], ["--git-common-dir", "common directory"]]) {
+  test(`merge and checkout refuse a ${what} git reports that the files do not name, both runners`, async () => {
+    await withFakeGit(async (fake) => {
+      const cwd = fakeCheckout();
+      fake.setAnswer(option, tmp("git-batch-fakegit-other-"));
+      for (const subcommand of ["merge", "checkout"]) {
+        const expected = { message: layoutRefusal(cwd, "otherGitDir") };
+        assert.throws(() => runGit(cwd, [subcommand, "x"], { allowFailure: true }), expected);
+        await assert.rejects(runGitAsync(cwd, [subcommand, "x"], { allowFailure: true }), expected);
+      }
+      assert.deepEqual(fake.calls(), []);
+    });
+  });
 }
 
 // The sync call that writes the upstream commit's files, and how the clone is
@@ -2080,7 +2143,7 @@ for (const [shape, sparse] of [["with a sparse checkout", true], ["without a spa
         assert.equal(sync.code, 1, sync.out);
         const [row] = jsonRun(sync.out).results;
         assert.equal(row.outcome, "error");
-        assert.equal(row.error, partialCloneRefusal(repoPath, "include"));
+        assert.equal(row.error, layoutRefusal(repoPath, "include"));
         assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), before);
         for (const argv of [["fetch"], ["status"], ["status", "--fetch"], ["dirty"], ["branches"]]) {
           const other = await run([argv[0], workspace, ...argv.slice(1), "--json"], env);
@@ -2114,32 +2177,108 @@ test("sync starts no merge of a partial clone whose git directory lies in the wo
     const sync = await run(["sync", workspace, "--json"], env);
     assert.equal(sync.code, 1, sync.out);
     const [row] = jsonRun(sync.out).results;
-    assert.equal(row.error, partialCloneRefusal(repoPath, "inside"));
+    assert.equal(row.error, layoutRefusal(repoPath, "separate"));
     assert.equal(git(repoPath, ["rev-parse", "HEAD"]).trim(), before);
     assert.deepEqual(requests, []);
   });
 });
 
-test("sync merges a full clone whose config includes a tracked file as before", async () => {
+test("sync starts no merge of a full clone whose config includes a tracked file", async () => {
   const root = tmp("git-batch-fullinclude-");
   const repo = setupClonedRepo(root, "full");
   git(repo.repoPath, ["config", "include.path", "../README.md.conf"]);
-  const head = advanceRemote(repo);
+  const before = git(repo.repoPath, ["rev-parse", "HEAD"]).trim();
+  advanceRemote(repo);
   const sync = await run(["sync", root, "--only", "full", "--json"]);
-  assert.equal(sync.code, 0, sync.out);
-  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), head);
+  assert.equal(sync.code, 1, sync.out);
+  assert.equal(jsonRun(sync.out).results[0].error, layoutRefusal(repo.repoPath, "include"));
+  assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), before);
 });
 
-test("sync reports a partial clone with a linked config even with nothing to merge", async () => {
+test("sync reports a clone with a linked config even with nothing to merge", async () => {
   const root = tmp("git-batch-linkedconfig-");
   const repo = setupClonedRepo(root, "linked");
-  git(repo.repoPath, ["config", "remote.origin.promisor", "true"]);
   linkFile(path.join(repo.repoPath, ".git", "config"));
   const sync = await run(["sync", root, "--only", "linked", "--json"]);
   assert.equal(sync.code, 1, sync.out);
   const [row] = jsonRun(sync.out).results;
-  assert.equal(row.error, partialCloneRefusal(repo.repoPath, "link"));
+  assert.equal(row.error, layoutRefusal(repo.repoPath, "config"));
 });
+
+// Two layouts in which the commit being merged changes the config git reads:
+// `arrange` sets the layout up on a fresh clone and pushes the upstream commit
+// that carries [probe] value = from-commit into that config.
+const COMMIT_WRITABLE_LAYOUTS = [
+  [
+    "a .git file that names a folder of the worktree",
+    "separate",
+    (repo) => {
+      const config = fs.readFileSync(path.join(repo.repoPath, ".git", "config"), "utf8");
+      fs.mkdirSync(path.join(repo.seedPath, "meta"));
+      fs.writeFileSync(path.join(repo.seedPath, "meta", "config"), `${config}[probe]\n\tvalue = from-commit\n`, "utf8");
+      git(repo.seedPath, ["add", "meta/config"]);
+      git(repo.seedPath, ["commit", "-m", "config"]);
+      git(repo.seedPath, ["push", "origin", "main"]);
+      moveGitDir(repo.repoPath, "meta");
+      fs.appendFileSync(path.join(repo.repoPath, "meta", "info", "exclude"), "/meta/\n");
+    }
+  ],
+  [
+    "a commondir file in the .git folder that passes through a tracked symbolic link",
+    "commondirLink",
+    (repo) => {
+      const common = `${repo.repoPath}-common`;
+      const link = path.join(repo.seedPath, "link");
+      fs.symlinkSync(path.join("..", path.basename(common)), link);
+      git(repo.seedPath, ["add", "link"]);
+      git(repo.seedPath, ["commit", "-m", "link out of the worktree"]);
+      git(repo.seedPath, ["push", "origin", "main"]);
+      git(repo.repoPath, ["pull", "--quiet", "--ff-only"]);
+      fs.cpSync(path.join(repo.repoPath, ".git"), common, { recursive: true });
+      fs.writeFileSync(path.join(repo.repoPath, ".git", "commondir"), "../link\n", "utf8");
+
+      // upstream turns the link to a folder the commit carries
+      fs.unlinkSync(link);
+      fs.symlinkSync("carried", link);
+      const config = fs.readFileSync(path.join(common, "config"), "utf8");
+      for (const name of ["objects", "refs"]) {
+        fs.mkdirSync(path.join(repo.seedPath, "carried", name), { recursive: true });
+        fs.writeFileSync(path.join(repo.seedPath, "carried", name, ".keep"), "", "utf8");
+      }
+      fs.writeFileSync(path.join(repo.seedPath, "carried", "config"), `${config}[probe]\n\tvalue = from-commit\n`, "utf8");
+      git(repo.seedPath, ["add", "link", "carried"]);
+      git(repo.seedPath, ["commit", "-m", "link into the worktree"]);
+      git(repo.seedPath, ["push", "origin", "main"]);
+    }
+  ]
+];
+
+for (const [label, reason, arrange] of COMMIT_WRITABLE_LAYOUTS) {
+  for (const partial of [false, true]) {
+    test(`sync merges nothing a commit could turn into config, ${partial ? "partial" : "full"} clone: ${label}`, async () => {
+      const prepare = () => {
+        const root = tmp("git-batch-writable-");
+        const repo = setupClonedRepo(root, "victim");
+        if (partial) {
+          git(repo.repoPath, ["config", "remote.origin.promisor", "true"]);
+        }
+        arrange(repo);
+        return { root, repo };
+      };
+      const control = prepare().repo.repoPath;
+      await gitControl(control, ["fetch", "--quiet"]);
+      await gitControl(control, ["merge", "--ff-only", "refs/remotes/origin/main"]);
+      assert.equal((await gitControl(control, ["config", "--get", "probe.value"])).trim(), "from-commit");
+
+      const { root, repo } = prepare();
+      const before = git(repo.repoPath, ["rev-parse", "HEAD"]).trim();
+      const sync = await run(["sync", root, "--only", "/^victim$/", "--json"]);
+      assert.equal(sync.code, 1, sync.out);
+      assert.equal(jsonRun(sync.out).results[0].error, layoutRefusal(repo.repoPath, reason));
+      assert.equal(git(repo.repoPath, ["rev-parse", "HEAD"]).trim(), before);
+    });
+  }
+}
 
 // Moves a file aside and leaves a symbolic link to it in its place.
 function linkFile(file) {
@@ -2167,245 +2306,331 @@ function moveGitDir(repoPath, directory, named = directory) {
 // Whether another spelling of a folder's name reaches the same folder.
 const FILE_NAMES_IGNORE_CASE = fs.existsSync(os.tmpdir().toUpperCase()) && fs.existsSync(os.tmpdir().toLowerCase());
 
-const PARTIAL = ["remote.origin.promisor", "true"];
 const INCLUDE = ["include.path", "extra.conf"];
 
-// [label, arrange (returns the worktree to run in, the clone without one),
-// what merge and checkout answer: a partialCloneRefusal reason, "certificate",
-// or null where they run]
-const PARTIAL_CLONE_CONFIGS = [
-  ["remote.<name>.promisor and include.path", ({ set }) => [PARTIAL, INCLUDE].forEach(set), "include"],
+// A second clone of the same origin, beside the first.
+function cloneAgain(repoPath) {
+  const other = `${repoPath}-other`;
+  git(path.dirname(repoPath), ["clone", `${repoPath}-origin.git`, other]);
+  return other;
+}
+
+// A worktree of a bare clone that lies at `gitDir`.
+function addWorktreeOfBare(repoPath, gitDir) {
+  git(path.dirname(repoPath), ["clone", "--bare", `${repoPath}-origin.git`, gitDir]);
+  git(gitDir, ["--git-dir", gitDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+  git(gitDir, ["--git-dir", gitDir, "fetch", "--quiet"]);
+  const worktree = `${repoPath}-of-bare`;
+  git(gitDir, ["--git-dir", gitDir, "worktree", "add", worktree, "main"]);
+  return worktree;
+}
+
+function addSubmodule(repoPath) {
+  git(repoPath, ["-c", "protocol.file.allow=always", "submodule", "add", `${repoPath}-origin.git`, "sub"]);
+  return path.join(repoPath, "sub");
+}
+
+// The git directory of a linked worktree made by addWorktree.
+function worktreeGitDir(repoPath, worktree) {
+  return path.join(repoPath, ".git", "worktrees", path.basename(worktree));
+}
+
+// A link beside the clone that leads to the clone's folder.
+function linkToFolder(repoPath) {
+  const alias = `${repoPath}-alias`;
+  fs.symlinkSync(repoPath, alias);
+  return alias;
+}
+
+// [label, arrange (returns the folder to run in, the clone without one),
+// what merge and checkout answer: a LAYOUT_REFUSALS name, "certificate", or
+// null where they run]
+const REPOSITORY_LAYOUTS = [
+  ["a normal clone", () => {}, null],
   [
-    "extensions.partialclone and include.path",
-    ({ set }) => [["extensions.partialclone", "origin"], INCLUDE].forEach(set),
-    "include"
-  ],
-  [
-    "remote.<name>.partialclonefilter and include.path",
-    ({ set }) => [["remote.origin.partialclonefilter", "blob:none"], INCLUDE].forEach(set),
-    "include"
-  ],
-  [
-    "remote.<name>.promisor=false and include.path",
-    ({ set }) => [["remote.origin.promisor", "false"], INCLUDE].forEach(set),
-    "include"
-  ],
-  [
-    "an includeIf whose condition does not hold, with credentials in its key",
-    ({ set }) =>
-      [PARTIAL, ["includeIf.hasconfig:remote.*.url:https://user:s3cret@host.example.invalid/**.path", "extra.conf"]].forEach(set),
-    "include"
-  ],
-  [
-    "an include in the worktree config",
-    ({ set, repoPath }) => {
-      [PARTIAL, ["extensions.worktreeConfig", "true"]].forEach(set);
-      git(repoPath, ["config", "--worktree", ...INCLUDE]);
+    "a clone reached through a linked folder",
+    ({ repoPath }) => {
+      const alias = `${path.dirname(repoPath)}-alias`;
+      fs.symlinkSync(path.dirname(repoPath), alias);
+      return path.join(alias, path.basename(repoPath));
     },
-    "include"
+    null
+  ],
+  ["a linked worktree beside the clone", ({ repoPath }) => addWorktree(repoPath), null],
+  [
+    "a linked worktree inside the clone",
+    ({ repoPath }) => addWorktree(repoPath, path.join(repoPath, "trees", "other")),
+    null
   ],
   [
-    "partial clone settings in the global config, the include in the repository's",
-    ({ set, globalFile }) => {
-      git(path.dirname(globalFile), ["config", "--file", globalFile, ...PARTIAL]);
-      set(INCLUDE);
+    "a linked worktree inside another repository",
+    ({ repoPath }) => {
+      const outer = `${repoPath}-outer`;
+      git(path.dirname(repoPath), ["init", outer]);
+      return addWorktree(repoPath, path.join(outer, "nested"));
     },
-    "include"
+    null
   ],
   [
-    "a symbolic-link config",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      linkFile(path.join(repoPath, ".git", "config"));
+    "a worktree of a bare repository that is itself a .git folder",
+    ({ repoPath }) => addWorktreeOfBare(repoPath, path.join(`${repoPath}-project`, ".git")),
+    null
+  ],
+  [
+    // a git older than 2.48 ignores the setting and writes absolute pointers
+    "a linked worktree with relative pointers",
+    ({ repoPath }) => {
+      git(repoPath, ["config", "worktree.useRelativePaths", "true"]);
+      return addWorktree(repoPath);
     },
-    "link"
+    null
   ],
+  ["a submodule", ({ repoPath }) => addSubmodule(repoPath), null],
   [
-    "a symbolic-link config.worktree",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      linkFile(path.join(repoPath, ".git", "config.worktree"));
-    },
-    "link"
-  ],
-  [
-    "a linked worktree whose common config is a symbolic link",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
+    "a submodule of a linked worktree",
+    ({ repoPath }) => {
+      addSubmodule(repoPath);
+      git(repoPath, ["commit", "-m", "sub"]);
       const worktree = addWorktree(repoPath);
-      linkFile(path.join(repoPath, ".git", "config"));
-      return worktree;
+      git(worktree, ["-c", "protocol.file.allow=always", "submodule", "update", "--init"]);
+      return path.join(worktree, "sub");
     },
-    "link"
+    null
   ],
   [
-    "a linked worktree whose own config.worktree is a symbolic link",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      const worktree = addWorktree(repoPath);
-      linkFile(path.join(repoPath, ".git", "worktrees", path.basename(worktree), "config.worktree"));
-      return worktree;
-    },
-    "link"
+    "a linked worktree of a submodule",
+    ({ repoPath }) => addWorktree(addSubmodule(repoPath), `${repoPath}-sub-worktree`),
+    null
   ],
+  ...(FILE_NAMES_IGNORE_CASE
+    ? [
+        [
+          "a linked worktree whose .git file spells the path in another case",
+          ({ repoPath }) => {
+            const worktree = addWorktree(repoPath);
+            const spelled = worktreeGitDir(repoPath, worktree)
+              .replace(`${path.sep}.git${path.sep}`, `${path.sep}.GIT${path.sep}`);
+            fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${spelled}\n`, "utf8");
+            return worktree;
+          },
+          null
+        ]
+      ]
+    : []),
   [
     "an include in the global config",
-    ({ set, globalFile }) => {
-      set(PARTIAL);
+    ({ globalFile }) => {
       git(path.dirname(globalFile), ["config", "--file", globalFile, ...INCLUDE]);
     },
     null
   ],
   [
     "an includeIf in the system config",
-    ({ set, systemFile }) => {
-      set(PARTIAL);
+    ({ systemFile }) => {
       git(path.dirname(systemFile), ["config", "--file", systemFile, "includeIf.gitdir:/nowhere/.path", "extra.conf"]);
     },
     null
   ],
-  ["an include without partial clone settings", ({ set }) => set(INCLUDE), null],
   [
-    "keys that only resemble partial clone settings and includes",
-    ({ set }) =>
-      [
-        ["branch.main.promisor", "true"],
-        ["remote.origin.promisorpath", "x"],
-        INCLUDE
-      ].forEach(set),
+    "keys that only resemble includes",
+    ({ set }) => [["include.paths", "extra.conf"], ["includes.path", "x"], ["core.path", "x"]].forEach(set),
     null
   ],
+  ["an include", ({ set }) => set(INCLUDE), "include"],
   [
-    "partial clone settings and an include key that is no include",
-    ({ set }) => [PARTIAL, ["include.paths", "extra.conf"], ["core.path", "x"]].forEach(set),
-    null
+    "an includeIf whose condition does not hold, with credentials in its key",
+    ({ set }) => set(["includeIf.hasconfig:remote.*.url:https://user:s3cret@host.example.invalid/**.path", "extra.conf"]),
+    "include"
   ],
-  ["a symbolic-link config without partial clone settings", ({ repoPath }) => linkFile(path.join(repoPath, ".git", "config")), null],
-  ["partial clone settings and regular config files", ({ set }) => set(PARTIAL), null],
   [
-    "a .git file that names a folder of the worktree",
+    "an include in the worktree config",
     ({ set, repoPath }) => {
-      set(PARTIAL);
-      moveGitDir(repoPath, "meta");
+      set(["extensions.worktreeConfig", "true"]);
+      git(repoPath, ["config", "--worktree", ...INCLUDE]);
     },
-    "inside"
+    "include"
+  ],
+  ["a symbolic-link config", ({ repoPath }) => linkFile(path.join(repoPath, ".git", "config")), "config"],
+  ["no config file", ({ repoPath }) => fs.unlinkSync(path.join(repoPath, ".git", "config")), "config"],
+  [
+    "a linked worktree whose common config is a symbolic link",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      linkFile(path.join(repoPath, ".git", "config"));
+      return worktree;
+    },
+    "config"
   ],
   [
-    "a commondir file that names a folder of the worktree, the config there",
+    "a symbolic-link config.worktree",
+    ({ repoPath }) => linkFile(path.join(repoPath, ".git", "config.worktree")),
+    "worktreeConfig"
+  ],
+  [
+    "a config.worktree that is a folder",
+    ({ repoPath }) => fs.mkdirSync(path.join(repoPath, ".git", "config.worktree")),
+    "worktreeConfig"
+  ],
+  [
+    "a linked worktree whose own config.worktree is a symbolic link",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      linkFile(path.join(worktreeGitDir(repoPath, worktree), "config.worktree"));
+      return worktree;
+    },
+    "worktreeConfig"
+  ],
+  [
+    "a setting that names another work tree",
     ({ set, repoPath }) => {
-      set(PARTIAL);
+      fs.mkdirSync(`${repoPath}-tree`);
+      set(["core.worktree", `${repoPath}-tree`]);
+    },
+    "workTree"
+  ],
+  [
+    "a .git that is a symbolic link",
+    ({ repoPath }) => {
+      const moved = `${repoPath}-gitdir`;
+      fs.renameSync(path.join(repoPath, ".git"), moved);
+      fs.symlinkSync(moved, path.join(repoPath, ".git"));
+    },
+    "dotGitLink"
+  ],
+  [
+    "a .git file that reaches a linked worktree's git directory through a link",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      const through = worktreeGitDir(linkToFolder(repoPath), worktree);
+      fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${through}\n`, "utf8");
+      return worktree;
+    },
+    "pointerLink"
+  ],
+  [
+    "a commondir file that reaches the common directory through a link",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      const through = path.join(linkToFolder(repoPath), ".git");
+      fs.writeFileSync(path.join(worktreeGitDir(repoPath, worktree), "commondir"), `${through}\n`, "utf8");
+      return worktree;
+    },
+    "commondirLink"
+  ],
+  [
+    "a commondir file that is itself a symbolic link",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      linkFile(path.join(worktreeGitDir(repoPath, worktree), "commondir"));
+      return worktree;
+    },
+    "commondirLink"
+  ],
+  [
+    "a commondir file in the .git folder that names a folder of the worktree",
+    ({ repoPath }) => {
       fs.cpSync(path.join(repoPath, ".git"), path.join(repoPath, "meta"), { recursive: true });
       fs.writeFileSync(path.join(repoPath, ".git", "commondir"), "../meta\n", "utf8");
     },
-    "inside"
+    "commondir"
   ],
   [
-    "a git directory in the worktree whose common directory is outside, config.worktree inside",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
+    "a commondir file in the .git folder that names another clone's",
+    ({ repoPath }) => {
+      const other = cloneAgain(repoPath);
+      fs.writeFileSync(path.join(repoPath, ".git", "commondir"), `${path.join(other, ".git")}\n`, "utf8");
+    },
+    "commondir"
+  ],
+  [
+    "a linked worktree whose commondir file names another clone's .git",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      const other = cloneAgain(repoPath);
+      git(other, ["branch", "other"]);
+      fs.writeFileSync(
+        path.join(worktreeGitDir(repoPath, worktree), "commondir"),
+        `${path.join(other, ".git")}\n`,
+        "utf8"
+      );
+      return worktree;
+    },
+    "location"
+  ],
+  [
+    "a git directory in the worktree whose common directory is outside",
+    ({ repoPath }) => {
       const common = `${repoPath}-common`;
       const meta = path.join(repoPath, "meta");
       moveGitDir(repoPath, "meta");
       fs.cpSync(meta, common, { recursive: true });
       fs.writeFileSync(path.join(meta, "commondir"), `${common}\n`, "utf8");
     },
-    "inside"
+    "location"
   ],
   [
-    "a .git file that reaches the worktree through a linked folder",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      const alias = `${repoPath}-alias`;
-      fs.symlinkSync(repoPath, alias);
-      moveGitDir(repoPath, "meta", path.join(alias, "meta"));
-    },
-    "inside"
-  ],
-  ...(FILE_NAMES_IGNORE_CASE
-    ? [
-        [
-          "a .git file that spells the worktree in another case",
-          ({ set, repoPath }) => {
-            set(PARTIAL);
-            const spelled = path.join(path.dirname(repoPath), path.basename(repoPath).toUpperCase(), "meta");
-            moveGitDir(repoPath, "meta", spelled);
-          },
-          "inside"
-        ],
-        [
-          "a core.worktree that spells the worktree in another case",
-          ({ set, repoPath }) => {
-            moveGitDir(repoPath, "meta");
-            const spelled = path.join(path.dirname(repoPath), path.basename(repoPath).toUpperCase());
-            [PARTIAL, ["core.worktree", spelled]].forEach(set);
-          },
-          "inside"
-        ]
-      ]
-    : []),
-  [
-    "a git directory in the worktree whose name only contains .git",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      moveGitDir(repoPath, "repo.git");
-    },
-    "inside"
+    "a worktree of a bare repository",
+    ({ repoPath }) => addWorktreeOfBare(repoPath, `${repoPath}-bare.git`),
+    "bare"
   ],
   [
-    "a git directory below a .git folder of the worktree, in capitals",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      moveGitDir(repoPath, "nested/.GIT/dir");
-    },
-    null
-  ],
-  [
-    "a git directory beside the worktree, its name starting with the worktree's",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      moveGitDir(repoPath, `${repoPath}-gitdir`);
-    },
-    null
-  ],
-  [
-    "a linked worktree beside the clone",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      return addWorktree(repoPath);
-    },
-    null
-  ],
-  [
-    "a linked worktree inside the clone",
-    ({ set, repoPath }) => {
-      set(PARTIAL);
-      return addWorktree(repoPath, path.join(repoPath, "trees", "other"));
-    },
-    null
-  ],
-  [
-    "a submodule",
+    "a copy of a linked worktree",
     ({ repoPath }) => {
-      const origin = `${repoPath}-origin.git`;
-      git(repoPath, ["-c", "protocol.file.allow=always", "submodule", "add", origin, "sub"]);
-      const submodule = path.join(repoPath, "sub");
-      git(submodule, ["config", ...PARTIAL]);
-      return submodule;
+      const worktree = addWorktree(repoPath);
+      fs.cpSync(worktree, `${worktree}-copy`, { recursive: true });
+      return `${worktree}-copy`;
     },
-    null
+    "back"
+  ],
+  [
+    "a linked worktree moved without git",
+    ({ repoPath }) => {
+      const worktree = addWorktree(repoPath);
+      fs.renameSync(worktree, `${worktree}-moved`);
+      return `${worktree}-moved`;
+    },
+    "back"
+  ],
+  [
+    "a .git file that names a folder of the worktree",
+    ({ repoPath }) => moveGitDir(repoPath, "meta"),
+    "separate"
+  ],
+  [
+    "a git directory beside the clone, as with --separate-git-dir",
+    ({ repoPath }) => moveGitDir(repoPath, `${repoPath}-gitdir`),
+    "separate"
+  ],
+  [
+    "a git directory below a .git folder, not under modules",
+    ({ repoPath }) => moveGitDir(repoPath, path.join("nested", ".git", "dir")),
+    "separate"
+  ],
+  [
+    "a git directory below a folder whose name only ends in .git/modules",
+    ({ repoPath }) => moveGitDir(repoPath, path.join("repo.git", "modules", "dir")),
+    "separate"
   ],
   [
     "a certificate setting as well, which is refused first",
-    ({ set }) => [PARTIAL, INCLUDE, ["http.sslVerify", "false"]].forEach(set),
+    ({ set }) => [INCLUDE, ["http.sslVerify", "false"]].forEach(set),
     "certificate"
   ]
 ];
 
-for (const [label, arrange, answer] of PARTIAL_CLONE_CONFIGS) {
+for (const [label, arrange, answer, partial] of REPOSITORY_LAYOUTS.flatMap((row) => [
+  [...row, false],
+  [...row, true]
+])) {
   const outcome = answer ? "refuses" : "runs";
-  test(`partial clone config, both runners, ${outcome} merge and checkout: ${label}`, async () => {
-    const root = tmp("git-batch-partialconfig-");
+  const kind = partial ? "partial" : "full";
+  test(`layout rule, ${kind} clone, both runners, ${outcome} merge and checkout: ${label}`, async () => {
+    const root = tmp("git-batch-layout-");
     const { repoPath } = setupClonedRepo(root, "clone");
+    if (partial) {
+      // one of the settings that make git fetch a missing object
+      git(repoPath, ["config", "remote.origin.promisor", "true"]);
+    }
     const globalFile = path.join(root, "global.conf");
     const systemFile = path.join(root, "system.conf");
     fs.writeFileSync(globalFile, "", "utf8");
@@ -2428,7 +2653,7 @@ for (const [label, arrange, answer] of PARTIAL_CLONE_CONFIGS) {
             message:
               answer === "certificate"
                 ? certificateRefusal(dir, "sslverify")
-                : partialCloneRefusal(dir, answer)
+                : layoutRefusal(dir, answer)
           };
           assert.throws(() => runGit(dir, args, { allowFailure: true }), expected);
           await assert.rejects(runGitAsync(dir, args, { allowFailure: true }), expected);
@@ -2451,6 +2676,53 @@ for (const [label, arrange, answer] of PARTIAL_CLONE_CONFIGS) {
         }
       });
     }
+  });
+}
+
+// The linked worktrees and submodules sync has to keep updating, through the
+// command: each is left on "feature", so sync fetches, checks out main and
+// merges. [label, arrange (returns the folder to update)]
+const SYNCED_LAYOUTS = [
+  ["a linked worktree beside the clone", (repoPath) => addFeatureWorktree(repoPath, `${repoPath}-beside`)],
+  [
+    "a linked worktree inside the clone",
+    (repoPath) => addFeatureWorktree(repoPath, path.join(repoPath, "trees", "inside"))
+  ],
+  [
+    "a linked worktree inside another repository",
+    (repoPath) => {
+      const outer = `${repoPath}-outer`;
+      git(path.dirname(repoPath), ["init", outer]);
+      return addFeatureWorktree(repoPath, path.join(outer, "nested"));
+    }
+  ],
+  [
+    "a submodule",
+    (repoPath) => {
+      const submodule = addSubmodule(repoPath);
+      git(submodule, ["checkout", "-b", "feature"]);
+      return submodule;
+    }
+  ]
+];
+
+function addFeatureWorktree(repoPath, worktree) {
+  git(repoPath, ["checkout", "-b", "parked"]);
+  git(repoPath, ["worktree", "add", "-b", "feature", worktree, "main"]);
+  return worktree;
+}
+
+for (const [label, arrange] of SYNCED_LAYOUTS) {
+  test(`sync checks out and merges as before: ${label}`, async () => {
+    const root = tmp("git-batch-synced-");
+    const repo = setupClonedRepo(root, "clone");
+    const folder = arrange(repo.repoPath);
+    const head = advanceRemote(repo);
+    const sync = await run(["sync", path.dirname(folder), "--only", `/^${path.basename(folder)}$/`, "--json"]);
+    assert.equal(sync.code, 0, sync.out);
+    const [row] = jsonRun(sync.out).results;
+    assert.equal(row.currentBranch, "main");
+    assert.equal(git(folder, ["rev-parse", "HEAD"]).trim(), head);
   });
 }
 
@@ -2613,7 +2885,9 @@ const HOOK_PLACEMENTS = [
       fs.writeFileSync(included, hookSection('[hook "inc"]', fixture.script), "utf8");
       git(fixture.repo.repoPath, ["config", "include.path", "included.cfg"]);
       return {};
-    }
+    },
+    // sync fetches and then refuses the checkout of a clone with an include
+    { refused: "include" }
   ],
   [
     "the operator's global config",
@@ -2651,7 +2925,7 @@ test("the control of a hook placement must fire, except for the one placement a 
   );
 });
 
-for (const [label, install, { controlMayStaySilent = false } = {}] of HOOK_PLACEMENTS) {
+for (const [label, install, { controlMayStaySilent = false, refused = null } = {}] of HOOK_PLACEMENTS) {
   hookTest(`a config-defined hook does not run during sync or fetch: ${label}`, async () => {
     const control = featureFixture("git-batch-hookplace-control-");
     const controlEnv = install(control);
@@ -2667,11 +2941,22 @@ for (const [label, install, { controlMayStaySilent = false } = {}] of HOOK_PLACE
     const env = install(fixture);
     const head = advanceRemote(fixture.repo);
     const sync = await run(["sync", fixture.root, "--protected", "main", "--json"], env);
-    assert.equal(sync.code, 0, sync.out + sync.err);
-    assert.equal(jsonRun(sync.out).results[0].outcome, "ok");
+    const [row] = jsonRun(sync.out).results;
     assert.deepEqual(markers(fixture.markerDir), []);
-    assert.equal((await gitControl(fixture.repo.repoPath, ["rev-parse", "HEAD"])).trim(), head);
-    assert.equal((await gitControl(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"])).trim(), "main");
+    if (refused) {
+      assert.equal(row.error, layoutRefusal(fixture.repo.repoPath, refused));
+      // the fetch of the sync ran, the checkout did not
+      assert.equal(
+        (await gitControl(fixture.repo.repoPath, ["rev-parse", "refs/remotes/origin/main"])).trim(),
+        head
+      );
+      assert.equal((await gitControl(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"])).trim(), "feature");
+    } else {
+      assert.equal(sync.code, 0, sync.out + sync.err);
+      assert.equal(row.outcome, "ok");
+      assert.equal((await gitControl(fixture.repo.repoPath, ["rev-parse", "HEAD"])).trim(), head);
+      assert.equal((await gitControl(fixture.repo.repoPath, ["symbolic-ref", "--short", "HEAD"])).trim(), "main");
+    }
 
     const next = advanceRemote(fixture.repo);
     const fetch = await run(["fetch", fixture.root, "--json"], env);
@@ -3164,20 +3449,25 @@ for (const variant of ["include.path", "a symbolic link as .git/config"]) {
     await gitControl(control.reader.repoPath, ["fetch", "--all", "--prune"]);
     assert.deepEqual(markers(control.markerDir), ["sibling-hook"], "control: the hook must fire under plain git");
 
+    // b-reader is fetched like any repository; its merge is refused
     const fixture = siblingFixture("git-batch-sibling-", variant);
+    const readerBefore = git(fixture.reader.repoPath, ["rev-parse", "HEAD"]).trim();
     const result = await run(["sync", fixture.root, "--only", "/^(a-writer|b-reader)$/", "--json"]);
-    assert.equal(result.code, 0, result.out + result.err);
-    assert.deepEqual(
-      jsonRun(result.out).results.map((entry) => [entry.repo, entry.outcome]),
-      [
-        ["a-writer", "ok"],
-        ["b-reader", "ok"]
-      ]
+    assert.equal(result.code, 1, result.out + result.err);
+    const [writerRow, readerRow] = jsonRun(result.out).results;
+    assert.equal(writerRow.outcome, "ok");
+    assert.equal(
+      readerRow.error,
+      layoutRefusal(fixture.reader.repoPath, variant === "include.path" ? "include" : "config")
     );
     assert.deepEqual(markers(fixture.markerDir), []);
-    // both fast-forwarded, and the hook sits in b-reader's config afterwards
+    // a-writer fast-forwarded, and the hook sits in b-reader's config afterwards
     assert.equal((await gitControl(fixture.writer.repoPath, ["rev-parse", "HEAD"])).trim(), fixture.writerHead);
-    assert.equal((await gitControl(fixture.reader.repoPath, ["rev-parse", "HEAD"])).trim(), fixture.readerHead);
+    assert.equal((await gitControl(fixture.reader.repoPath, ["rev-parse", "HEAD"])).trim(), readerBefore);
+    assert.equal(
+      (await gitControl(fixture.reader.repoPath, ["rev-parse", "refs/remotes/origin/main"])).trim(),
+      fixture.readerHead
+    );
     assert.equal(
       (await gitControl(fixture.reader.repoPath, ["config", "--get", "hook.x.command"])).trim(),
       fixture.script
