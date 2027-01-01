@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `intake file` reads the source through one open, so a link put in place
+  between a check and the read is not followed, and it refuses a source over
+  4 MiB (`source-too-large`). An attachment is opened once without blocking,
+  has to be a regular file and is hashed in chunks; one over 256 MiB is refused
+  (`attachment-too-large`).
+- `doctor`, `approve-check` and `init` look for `GITHUB_TOKEN` in the report
+  before it is escaped, and also in text masked earlier, so a token that holds
+  a control, format or separator character is withheld again.
+
 ### Fixed
 
 - Two runs that change one spec directory can no longer overwrite each other

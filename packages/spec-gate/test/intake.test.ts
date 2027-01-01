@@ -19,6 +19,7 @@ import {
   runProcess,
   writeSource,
 } from "../src/intake/index.js";
+import { intakeFile } from "../src/adapters/file.js";
 import type { SourceMeta } from "../src/intake/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -2576,6 +2577,213 @@ it("a repository with an unreadable config is repo-invalid and says what git sai
   expect(run.stderr).not.toContain("git refused it");
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
+
+const SOURCE_LIMIT = 4 * 1024 * 1024;
+const ATTACHMENT_LIMIT = 256 * 1024 * 1024;
+
+/** A sparse file of `size` zero bytes: no disk space is used. */
+function sparseFile(file: string, size: number): void {
+  fs.writeFileSync(file, "");
+  fs.truncateSync(file, size);
+}
+
+function zeroHash(size: number): string {
+  const hash = createHash("sha256");
+  const chunk = Buffer.alloc(1024 * 1024);
+  for (let left = size; left > 0; left -= chunk.length) {
+    hash.update(chunk.subarray(0, Math.min(left, chunk.length)));
+  }
+  return hash.digest("hex");
+}
+
+// A source of exactly the limit is over the limit of characters, so it is
+// refused later, by another rule: what is pinned here is which rule refuses.
+it.each([
+  ["at the limit", SOURCE_LIMIT, [], "input-too-large"],
+  ["one over", SOURCE_LIMIT + 1, [], "source-too-large"],
+  ["one over, --check", SOURCE_LIMIT + 1, ["--check"], "source-too-large"],
+])(
+  "a source %s is refused and writes nothing",
+  async (_label, size, extra, code) => {
+    const fx = await makeFixture();
+    const ticket = writeTicket(fx.repo, "a".repeat(size));
+    const run = await runCli(
+      ["intake", "file", ticket, "--id", "sg-big", ...extra],
+      fx.repo,
+    );
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(code);
+    expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+  },
+);
+
+// Neither may block the open: the CLI run is ended after its time limit.
+it.each([
+  ["source", "fifo", [], "source-not-a-file"],
+  ["source, --check", "fifo", ["--check"], "source-not-a-file"],
+  ["attachment", "ticket.txt", ["--attach", "fifo"], "not a regular file"],
+  [
+    "attachment device",
+    "ticket.txt",
+    ["--attach", os.devNull],
+    "not a regular file",
+  ],
+])(
+  "a %s that is no regular file is refused at once",
+  async (_label, source, extra, message) => {
+    const fx = await makeFixture();
+    writeTicket(fx.repo);
+    await execFileAsync("mkfifo", [path.join(fx.repo, "fifo")]);
+    const run = await runCli(
+      ["intake", "file", source, "--id", "sg-fifo", ...extra],
+      fx.repo,
+    );
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain(message);
+    expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+  },
+);
+
+it("a linked attachment is followed and hashed across chunks", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 7);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+  fs.writeFileSync(path.join(fx.repo, "real.bin"), bytes);
+  fs.symlinkSync("real.bin", path.join(fx.repo, "shot.png"));
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-attlink", "--attach", "shot.png"],
+    fx.repo,
+  );
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  expect(readMeta(fx.repo, "sg-attlink").attachments).toEqual([
+    {
+      name: "shot.png",
+      sha256: sha256(bytes),
+      size: bytes.length,
+      type: "image/png",
+    },
+  ]);
+});
+
+it("an attachment of exactly the limit is recorded", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  sparseFile(path.join(fx.repo, "big.bin"), ATTACHMENT_LIMIT);
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-attmax", "--attach", "big.bin"],
+    fx.repo,
+  );
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  expect(readMeta(fx.repo, "sg-attmax").attachments[0]).toMatchObject({
+    sha256: zeroHash(ATTACHMENT_LIMIT),
+    size: ATTACHMENT_LIMIT,
+  });
+});
+
+it("an attachment one over the limit is refused and writes nothing", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  sparseFile(path.join(fx.repo, "big.bin"), ATTACHMENT_LIMIT + 1);
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-attbig", "--attach", "big.bin"],
+    fx.repo,
+  );
+  expect(run.code).toBe(2);
+  expect(run.stderr).toContain("attachment-too-large");
+  expect(run.stderr).toContain("268435456 bytes (256 MiB)");
+  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+});
+
+// The size the file system reports is no proof: the bytes that arrive count.
+it("an attachment that reports a small size is still stopped at the limit", async () => {
+  const fx = await makeFixture();
+  writeTicket(fx.repo);
+  const big = path.join(fx.repo, "big.bin");
+  sparseFile(big, ATTACHMENT_LIMIT + 1);
+  const real = fs.fstatSync;
+  const spy = vi.spyOn(fs, "fstatSync").mockImplementation(((fd: number) => {
+    const stat = real(fd);
+    if (stat.size > ATTACHMENT_LIMIT) stat.size = 0;
+    return stat;
+  }) as typeof fs.fstatSync);
+  try {
+    await expect(
+      intakeFile({
+        sourcePath: path.join(fx.repo, "ticket.txt"),
+        id: "sg-attlie",
+        repo: fx.repo,
+        remote: "origin",
+        attach: [big],
+        raw: true,
+        check: false,
+      }),
+    ).rejects.toMatchObject({ code: "attachment-too-large" });
+  } finally {
+    spy.mockRestore();
+  }
+  expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+});
+
+// The name is swapped right after the open of it, so everything that is read
+// or checked has to come from the descriptor that open returned.
+it.each([
+  ["source becomes a link", "ticket.txt", "link"],
+  ["attachment becomes a link", "shot.png", "link"],
+  ["attachment becomes a directory", "shot.png", "directory"],
+])(
+  "a %s after the open: what was opened is recorded",
+  async (_label, swapped, becomes) => {
+    const fx = await makeFixture();
+    writeTicket(fx.repo);
+    const attached = Buffer.from("the attachment that was opened\n");
+    fs.writeFileSync(path.join(fx.repo, "shot.png"), attached);
+    fs.writeFileSync(path.join(fx.repo, "other"), "something else\n");
+    const name = path.join(fx.repo, swapped);
+    const real = fs.openSync;
+    let swaps = 0;
+    const spy = vi.spyOn(fs, "openSync").mockImplementation(((
+      ...args: Parameters<typeof fs.openSync>
+    ) => {
+      const fd = real(...args);
+      if (args[0] === name && swaps === 0) {
+        swaps += 1;
+        fs.renameSync(name, `${name}.opened`);
+        if (becomes === "link") fs.symlinkSync("other", name);
+        else fs.mkdirSync(name);
+      }
+      return fd;
+    }) as typeof fs.openSync);
+    try {
+      await intakeFile({
+        sourcePath: path.join(fx.repo, "ticket.txt"),
+        id: "sg-swap",
+        repo: fx.repo,
+        remote: "origin",
+        attach: [path.join(fx.repo, "shot.png")],
+        raw: true,
+        check: false,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(swaps).toBe(1);
+    expect(
+      fs.readFileSync(
+        path.join(fx.repo, "specs", "sg-swap", "source", "ticket.md"),
+        "utf8",
+      ),
+    ).toBe(TICKET);
+    expect(readMeta(fx.repo, "sg-swap").attachments).toEqual([
+      {
+        name: "shot.png",
+        sha256: sha256(attached),
+        size: attached.length,
+        type: "image/png",
+      },
+    ]);
+  },
+);
 
 it("an attachment that is a directory is refused and writes nothing", async () => {
   const fx = await makeFixture();

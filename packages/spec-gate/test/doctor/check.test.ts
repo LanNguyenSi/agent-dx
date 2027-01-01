@@ -322,37 +322,44 @@ describe("spec-gate doctor: the one mapping to states", () => {
 const TK = "token-that-must-not-leak-9c51";
 
 describe("spec-gate doctor: an output that holds the token is withheld", () => {
-  it("a failed host read that would echo the token ends as exit 2 with nothing on stdout", async () => {
-    const run = await runDoctor(
-      {
-        repo: "/repo",
-        defaultRef: "refs/remotes/origin/main",
-        githubRepo: "acme/widgets",
-        branch: "main",
-      },
-      { GITHUB_TOKEN: TK },
-      {
-        resolveGit: () => ({
-          ok: true,
-          git: {
-            repo: "/repo",
-            reference: "deadbeef",
-            diffBase: "deadbeef",
-            head: "deadbeef",
-          },
-        }),
-        // A request that was sent and failed, and repeats the token it was
-        // handed: a report built from its detail would carry the token.
-        readEnforcement: () =>
-          Promise.reject(new Error(`the request failed with ${TK}`)),
-        readers: DEFAULT_READERS,
-      },
-    );
-    expect(run.exitCode).toBe(2);
-    expect(run.stdout).toBe("");
-    expect(run.stderr.includes(TK)).toBe(false);
-    expect(run.stderr).toContain("withheld");
-  });
+  // The second token holds a format character, which the printed line escapes.
+  it.each([
+    ["plain", TK],
+    ["with a format character", "token\u200bthat-must-not-leak"],
+  ])(
+    "a failed host read that would echo the token (%s) ends as exit 2 with nothing on stdout",
+    async (_label, token) => {
+      const run = await runDoctor(
+        {
+          repo: "/repo",
+          defaultRef: "refs/remotes/origin/main",
+          githubRepo: "acme/widgets",
+          branch: "main",
+        },
+        { GITHUB_TOKEN: token },
+        {
+          resolveGit: () => ({
+            ok: true,
+            git: {
+              repo: "/repo",
+              reference: "deadbeef",
+              diffBase: "deadbeef",
+              head: "deadbeef",
+            },
+          }),
+          // A request that was sent and failed, and repeats the token it was
+          // handed: a report built from its detail would carry the token.
+          readEnforcement: () =>
+            Promise.reject(new Error(`the request failed with ${token}`)),
+          readers: DEFAULT_READERS,
+        },
+      );
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toBe("");
+      expect(run.stderr.includes(token)).toBe(false);
+      expect(run.stderr).toContain("withheld");
+    },
+  );
 
   it("a host option refused synchronously with the token in its message is withheld on stderr, not only on stdout", async () => {
     const run = await runDoctor(

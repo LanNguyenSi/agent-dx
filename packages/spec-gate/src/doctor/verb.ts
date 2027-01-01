@@ -26,13 +26,9 @@
  * Exit codes: 0 only when every entry is `met`, 1 when one is `not-met` or
  * `unknown`, 2 on a usage error or a refusal, with nothing on stdout.
  */
-import {
-  holdsToken,
-  readHostTimeout,
-  readToken,
-  TOKEN_VARIABLE,
-} from "../cli-host.js";
+import { readHostTimeout, readToken, TOKEN_VARIABLE } from "../cli-host.js";
 import { reportLine } from "../gate-version.js";
+import { runHoldsToken } from "../terminal-text.js";
 import {
   readBranchReviewEnforcement,
   type Enforcement,
@@ -79,6 +75,9 @@ export interface DoctorSeams {
   readers: DoctorReaders;
 }
 
+/** A run, and the report behind its stdout, for the token check. */
+type Reported = DoctorRun & { report?: object };
+
 function refusal(message: string): DoctorRun {
   return {
     exitCode: 2,
@@ -92,7 +91,7 @@ async function attempt(
   token: string,
   env: Readonly<Record<string, string | undefined>>,
   seams: DoctorSeams,
-): Promise<DoctorRun> {
+): Promise<Reported> {
   if (args.repo === undefined || args.repo.trim() === "") {
     return refusal("--repo <dir> is required: the trusted checkout root");
   }
@@ -182,18 +181,17 @@ async function attempt(
     exitCode: report.ok ? 0 : 1,
     stdout: reportLine(report),
     stderr: "",
+    report,
   };
 }
 
 /**
- * `run`, unless one of its outputs holds the token (see `holdsToken` in
- * `src/cli-host.ts`): then nothing of the run is passed on and the exit code
- * is 2.
+ * `run`, unless one of its outputs or its report holds the token (see
+ * `runHoldsToken` in `src/terminal-text.ts`): then nothing of the run is
+ * passed on and the exit code is 2.
  */
-function withoutToken(run: DoctorRun, token: string): DoctorRun {
-  if (!holdsToken(run.stdout, token) && !holdsToken(run.stderr, token)) {
-    return run;
-  }
+function withoutToken({ report, ...run }: Reported, token: string): DoctorRun {
+  if (!runHoldsToken(run, report, token)) return run;
   return refusal(
     "an output held the token and was withheld; nothing is reported",
   );
@@ -214,7 +212,7 @@ export async function runDoctor(
   },
 ): Promise<DoctorRun> {
   const token = readToken(env);
-  let run: DoctorRun;
+  let run: Reported;
   try {
     run = await attempt(args, token, env, seams);
   } catch (err) {

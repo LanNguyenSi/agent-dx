@@ -491,6 +491,23 @@ describe("runApproveCheck: the token reaches no output", () => {
     }
   });
 
+  // A token with a format character: the printed line escapes it, and a text
+  // masked earlier holds "?" in its place.
+  it.each([
+    ["as it is", "ghp_abc\u200bDEF"],
+    ["masked", "ghp_abc?DEF"],
+  ])(
+    "a report that holds such a token %s is withheld",
+    async (_label, seen) => {
+      const out = await run(
+        ARGS,
+        { [TOKEN_VARIABLE]: "ghp_abc\u200bDEF" },
+        seams({ kind: "report", report: report({ spec: `id-${seen}` }) }),
+      );
+      expect(out).toEqual(WITHHELD);
+    },
+  );
+
   it("a refusal that holds the token is withheld", async () => {
     const out = await run(
       ARGS,

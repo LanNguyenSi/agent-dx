@@ -3,7 +3,7 @@
  * spec directory and of other files the commands take from a repository: the
  * lint (`lint/files.ts`), the digest (`canonical/load.ts`), the export work
  * tree check (`exporters/worktree.ts`), `propose` (`state/propose.ts`),
- * `intake file --check` (`adapters/file.ts`), the `.git` entry
+ * the source and `--check` of `intake file` (`adapters/file.ts`), the `.git` entry
  * (`canonical/git-hardening.ts`), the init ledger (`init/ledger.ts`) and the
  * lock and compare of the verbs that change a spec directory
  * (`spec-dir-guard.ts`).

@@ -2,6 +2,7 @@
  * How text from a repository reaches a terminal or a log: one character class
  * and the forms it is written in.
  */
+import { holdsToken } from "./token-variable.js";
 
 /** Control, format, line and paragraph separator characters: none is printed as is. */
 const UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
@@ -47,4 +48,25 @@ export function escapeJson(json: string): string {
 /** The text with every character of the class, newline and tab too, as `?`. */
 export function maskUnsafe(text: string): string {
   return text.replace(UNSAFE_RE, "?");
+}
+
+/**
+ * Whether a run of a verb holds `token`, in its two outputs or in `report`,
+ * the report behind stdout. The report is looked at before it is escaped, and
+ * the token is looked for as it is and as `maskUnsafe` leaves it, because a
+ * text may have been masked before it reached the report.
+ */
+export function runHoldsToken(
+  run: { stdout: string; stderr: string },
+  report: object | undefined,
+  token: string,
+): boolean {
+  const texts = [
+    run.stdout,
+    run.stderr,
+    report === undefined ? "" : JSON.stringify(report),
+  ];
+  return [token, maskUnsafe(token)].some((form) =>
+    texts.some((text) => holdsToken(text, form)),
+  );
 }
