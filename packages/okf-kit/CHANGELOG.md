@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `restamp --only <docs>` stamps only the docs it names, so a caller stamps
+  only the docs it has checked. The names are bundle-relative doc paths,
+  comma-separated and repeatable as `--rule` is on `check`; `./doc.md` names
+  `doc.md` and a name given twice counts once. In a dry run and with `--write`
+  only the named docs are stamped, checked for an uncommitted source and
+  written to `log.md`; the stale docs it does not name stay byte for byte and
+  are listed as `left` (and under `left` in `--json`), and by themselves they
+  do not change the exit code. A name that is no doc or a doc that is not
+  stale is a usage
+  error (exit 2) listing the stale docs, raised before the first write, so
+  nothing is stamped even when other names are fine; `--only` with an empty
+  value is the same usage error. Without `--only` the text output, the
+  `--json` output and the exit codes are unchanged.
+
 ## [0.32.2] - 2026-12-31
 
 ### Security

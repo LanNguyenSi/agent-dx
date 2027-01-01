@@ -134,6 +134,8 @@ okf-kit repoint path/to/bundle --base origin/main --write --include-log
 # log.md entry. Dry run by default; refuses while a source of such a doc has uncommitted changes.
 okf-kit restamp path/to/bundle
 okf-kit restamp path/to/bundle --write --log-entry "re-verified after the retry change"
+# --only <docs> stamps only the named (stale) docs and leaves the other stale docs as they are
+okf-kit restamp path/to/bundle --write --only doc.md,sub/x.md
 ```
 
 See [Scaffold a bundle](docs/init.md), [Reverse lookup](docs/docs-for.md), [Re-pointing citations](docs/repoint.md) and [Re-stamping docs](docs/restamp.md) for the full command reference, including flags and output formats.
@@ -158,7 +160,7 @@ Pin the exact version and use a full (non-shallow) checkout; [CI usage](docs/ci.
 - [Staleness (`sources-fresh`)](docs/staleness.md): the re-stamp rule, comment-only source edits, designator-less timestamps, squash-merge interaction, `--dirty-as-now`, `sources-fresh-future`.
 - [Citation resolution (`citations-resolve`)](docs/citations.md): every finding id, anchor forms, continuation and short-form citations, `--require-anchors`, and the opt-in `--base` drift check (`citation-drift`).
 - [Re-pointing citations (`repoint`)](docs/repoint.md): rewrite the line numbers of citations that moved since a git ref, with a dry run, and what is refused.
-- [Re-stamping docs (`restamp`)](docs/restamp.md): set the stamp of the docs `check` reports stale, after the source commit, with an optional `log.md` entry, and when it refuses.
+- [Re-stamping docs (`restamp`)](docs/restamp.md): set the stamp of the docs `check` reports stale, after the source commit, with an optional `log.md` entry, optionally only the docs you name (`--only`), and when it refuses.
 - [Prose line references](docs/prose-line-references.md): the opt-in `--prose-line-references` check for line numbers written outside `citations-resolve`'s own grammar.
 - [CI usage](docs/ci.md): shallow-clone caveats, the pinned-version rationale, the template's pin, and the `templates/okf-staleness.yml` warn-only workflow template.
 

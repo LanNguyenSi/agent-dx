@@ -560,6 +560,20 @@ program
     "Clock-skew allowance in minutes for the new stamp, as for `check` (default 10): a stamp " +
       "later than the clock by more than this would be flagged future-dated, so such a doc is listed for manual handling",
   )
+  .option(
+    "--only <docs>",
+    "Stamp, refuse-check and log only these docs, named by their bundle-relative path " +
+      "(comma-separated, repeatable, as --rule is on check); the stale docs it does not name are left as they are and listed " +
+      "as left. A name that is not a stale doc of the bundle is a usage error that lists the stale docs (when the bundle's " +
+      "spec version is unknown the run ends first: nothing is stamped, nothing is listed as left, and a name is not checked)",
+    (value: string, previous: string[] = []) => [
+      ...previous,
+      ...value
+        .split(",")
+        .map((doc) => doc.trim())
+        .filter((doc) => doc.length > 0),
+    ],
+  )
   .option("-j, --json", "Output the result as JSON")
   .exitOverride()
   .action(
@@ -570,6 +584,7 @@ program
         write?: boolean;
         logEntry?: string;
         futureSkewMinutes?: string;
+        only?: string[];
         json?: boolean;
       },
     ) => {
@@ -577,6 +592,11 @@ program
         const futureSkewMinutes = parseFutureSkewMinutes(
           opts.futureSkewMinutes,
         );
+        if (opts.only !== undefined && opts.only.length === 0) {
+          throw new UsageError(
+            "--only needs at least one doc (an empty value stamps nothing; omit --only to stamp every stale doc)",
+          );
+        }
         const result = runRestamp(bundleDir, {
           repoRoot: opts.repoRoot,
           write: opts.write,
@@ -585,6 +605,7 @@ program
             futureSkewMinutes === undefined
               ? undefined
               : Math.round(futureSkewMinutes * 60),
+          only: opts.only,
         });
         const output = opts.json
           ? renderRestampJson(result)
