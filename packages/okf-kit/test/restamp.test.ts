@@ -51,6 +51,37 @@ function staleRepo(docText = doc(T0), log: string | null = LOG): TmpGitRepo {
   return repo;
 }
 
+/**
+ * A repo with two stale docs (`doc.md` on `src/a.ts`, `other.md` on
+ * `src/b.ts`) and a `log.md`: both sources were committed after the docs'
+ * stamp, so `check` reports both STALE. `fresh` also adds `fresh.md` (on
+ * `src/a.ts`), stamped and committed after that source, so its name exists but
+ * is not stale. This is the fixture for `--only`.
+ */
+function twoStaleRepo(opts: { fresh?: boolean } = {}): TmpGitRepo {
+  repo = createTmpGitRepo();
+  const files = [
+    { relPath: "docs/okf/doc.md", content: doc(T0, "", "src/a.ts") },
+    { relPath: "docs/okf/other.md", content: doc(T0, "", "src/b.ts") },
+    { relPath: "docs/okf/log.md", content: LOG },
+    { relPath: "src/a.ts", content: "export const a = 1;\n" },
+    { relPath: "src/b.ts", content: "export const b = 1;\n" },
+  ];
+  repo.commitFiles(files, T0);
+  repo.commitFile("src/a.ts", "export const a = 2;\n", T1);
+  repo.commitFile("src/b.ts", "export const b = 2;\n", T1);
+  if (opts.fresh) {
+    // Committed once, after src/a.ts's last commit (T1), so its stamp is later
+    // than its source: fresh, and never in the stale set.
+    repo.commitFile(
+      "docs/okf/fresh.md",
+      doc("2026-01-02T12:00:00Z", "", "src/a.ts"),
+      "2026-01-02T12:00:00Z",
+    );
+  }
+  return repo;
+}
+
 const staleDocs = (r: TmpGitRepo): string[] =>
   runCheck(bundle(r), { repoRoot: r.dir, rules: ["sources-fresh"] })
     .findings.filter((f) => f.message.startsWith("STALE:"))
@@ -1071,6 +1102,295 @@ describe("addLogEntry placement", () => {
       });
     }
   });
+});
+
+describe("restamp: --only limits which docs are touched", () => {
+  // `--only` takes bundle-relative names (comma-separated, repeatable, as
+  // `--rule` is on `check`). Only the named docs are stamped, refused-checked
+  // and logged; the other stale docs stay byte for byte and are listed under
+  // `left`. A name that is not a stale doc of the bundle is a usage error
+  // raised before the first write. `result.stale` is never filtered.
+
+  const nameRows: Array<{
+    label: string;
+    only: string[];
+    stamped: string[];
+    left: string[];
+  }> = [
+    {
+      label: "a plain name",
+      only: ["doc.md"],
+      stamped: ["doc.md"],
+      left: ["other.md"],
+    },
+    {
+      label: "a ./-prefixed name",
+      only: ["./doc.md"],
+      stamped: ["doc.md"],
+      left: ["other.md"],
+    },
+    {
+      label: "a name given twice",
+      only: ["doc.md", "doc.md"],
+      stamped: ["doc.md"],
+      left: ["other.md"],
+    },
+    {
+      label: "both stale docs",
+      only: ["doc.md", "other.md"],
+      stamped: ["doc.md", "other.md"],
+      left: [],
+    },
+    {
+      label: "a repeated ./-prefixed name",
+      only: ["./other.md", "other.md"],
+      stamped: ["other.md"],
+      left: ["doc.md"],
+    },
+  ];
+  it.each(nameRows)(
+    "a dry run stamps only %s and lists the rest as left",
+    ({ only, stamped, left }) => {
+      const r = twoStaleRepo();
+      const beforeDoc = read(r, "docs/okf/doc.md");
+      const beforeOther = read(r, "docs/okf/other.md");
+      const result = runRestamp(bundle(r), {
+        repoRoot: r.dir,
+        now: nowMs(NOW),
+        only,
+      });
+      expect(result.written).toBe(false);
+      expect(result.stamped.map((s) => s.doc)).toEqual(stamped);
+      expect(result.left).toEqual(left);
+      expect(result.exitCode).toBe(0);
+      // `stale` is not filtered: the named docs plus the left ones are it.
+      expect(result.stale).toEqual(staleDocs(r));
+      expect(
+        [...result.stamped.map((s) => s.doc), ...(result.left ?? [])].sort(),
+      ).toEqual([...result.stale].sort());
+      // Nothing is written in a dry run.
+      expect(read(r, "docs/okf/doc.md")).toBe(beforeDoc);
+      expect(read(r, "docs/okf/other.md")).toBe(beforeOther);
+    },
+  );
+
+  it("--write rewrites only the named doc and leaves the other stale doc byte for byte", () => {
+    const r = twoStaleRepo();
+    const beforeOther = read(r, "docs/okf/other.md");
+    const result = runRestamp(bundle(r), {
+      repoRoot: r.dir,
+      write: true,
+      now: nowMs(NOW),
+      only: ["doc.md"],
+    });
+    expect(result.written).toBe(true);
+    expect(result.stamped.map((s) => s.doc)).toEqual(["doc.md"]);
+    expect(result.left).toEqual(["other.md"]);
+    expect(result.exitCode).toBe(0);
+    expect(read(r, "docs/okf/doc.md")).toBe(doc(NOW, "", "src/a.ts"));
+    expect(read(r, "docs/okf/other.md")).toBe(beforeOther);
+  });
+
+  it("names a left doc in text, and text and JSON carry no left without the option", () => {
+    const r = twoStaleRepo();
+    const filtered = renderRestampText(
+      runRestamp(bundle(r), {
+        repoRoot: r.dir,
+        now: nowMs(NOW),
+        only: ["doc.md"],
+      }),
+    );
+    expect(filtered).toContain("LEFT other.md:");
+    expect(filtered).toContain("1 left (not named by --only)");
+    const unfiltered = renderRestampText(
+      runRestamp(bundle(r), { repoRoot: r.dir, now: nowMs(NOW) }),
+    );
+    expect(unfiltered).not.toContain("LEFT ");
+    expect(unfiltered).not.toContain("left (not named by --only)");
+  });
+
+  const badRows: Array<{ label: string; only: string[] }> = [
+    { label: "a name that is no doc", only: ["ghost.md"] },
+    { label: "a ./-prefixed name that is no doc", only: ["./ghost.md"] },
+    { label: "a doc that is not stale", only: ["fresh.md"] },
+    { label: "a ./-prefixed doc that is not stale", only: ["./fresh.md"] },
+    { label: "a fine name beside a bad one", only: ["doc.md", "ghost.md"] },
+  ];
+  it.each(badRows)(
+    "a name that is not a stale doc (%s) is a usage error that writes nothing",
+    ({ only }) => {
+      const r = twoStaleRepo({ fresh: true });
+      const before = read(r, "docs/okf/doc.md");
+      const run = () =>
+        runRestamp(bundle(r), {
+          repoRoot: r.dir,
+          write: true,
+          now: nowMs(NOW),
+          only,
+        });
+      expect(run).toThrow(UsageError);
+      expect(run).toThrow(/--only names docs relative to the bundle/);
+      expect(run).toThrow(/not stale or not in the bundle/);
+      expect(run).toThrow(/the stale docs are:/);
+      expect(run).toThrow(/doc\.md/);
+      expect(run).toThrow(/other\.md/);
+      // Even the fine name is not stamped: every error comes before a write.
+      expect(read(r, "docs/okf/doc.md")).toBe(before);
+    },
+  );
+
+  const refusalRows: Array<{
+    label: string;
+    dirty: string;
+    only: string[];
+    refused: string[];
+    stamped: string[];
+  }> = [
+    {
+      label: "the dirty source belongs to a left doc",
+      dirty: "src/b.ts",
+      only: ["doc.md"],
+      refused: [],
+      stamped: ["doc.md"],
+    },
+    {
+      label: "the dirty source belongs to a stale doc --only leaves out",
+      dirty: "src/a.ts",
+      only: ["other.md"],
+      refused: [],
+      stamped: ["other.md"],
+    },
+    {
+      label: "the dirty source belongs to the named doc",
+      dirty: "src/a.ts",
+      only: ["doc.md"],
+      refused: ["doc.md"],
+      stamped: [],
+    },
+  ];
+  it.each(refusalRows)(
+    "the uncommitted-source refusal looks only at the named docs: %s",
+    ({ dirty, only, refused, stamped }) => {
+      const r = twoStaleRepo();
+      fs.writeFileSync(path.join(r.dir, dirty), "export const dirty = 1;\n");
+      const result = runRestamp(bundle(r), {
+        repoRoot: r.dir,
+        write: true,
+        now: nowMs(NOW),
+        only,
+      });
+      expect(result.refused.map((x) => x.doc)).toEqual(refused);
+      expect(result.stamped.map((s) => s.doc)).toEqual(stamped);
+      if (refused.length > 0) {
+        expect(result.written).toBe(false);
+        expect(result.exitCode).toBe(1);
+      } else {
+        expect(result.exitCode).toBe(0);
+      }
+    },
+  );
+
+  it("--log-entry covers only the stamped docs: a stale doc --only leaves out adds no entry", () => {
+    // `stampable.md` is stale and stampable; `future.md` is stale but its
+    // stamp is further past the clock than the allowance, so it is left for
+    // manual handling. `--only` names only `future.md`: nothing is stamped, so
+    // no entry is added, though `stampable.md` (which `--only` left out) would
+    // otherwise have been stamped and triggered one.
+    repo = createTmpGitRepo();
+    const ahead = plus(NOW, 3600);
+    repo.commitFiles(
+      [
+        { relPath: "docs/okf/stampable.md", content: doc(T0, "", "src/a.ts") },
+        { relPath: "docs/okf/future.md", content: doc(ahead, "", "src/b.ts") },
+        { relPath: "docs/okf/log.md", content: LOG },
+        { relPath: "src/a.ts", content: "export const a = 1;\n" },
+        { relPath: "src/b.ts", content: "export const b = 1;\n" },
+      ],
+      T0,
+    );
+    repo.commitFile("src/a.ts", "export const a = 2;\n", T1);
+    repo.commitFile("src/b.ts", "export const b = 2;\n", plus(NOW, 3601));
+    const result = runRestamp(bundle(repo), {
+      repoRoot: repo.dir,
+      write: true,
+      logEntry: "must not appear",
+      now: nowMs(NOW),
+      only: ["future.md"],
+    });
+    expect(result.stale).toEqual(
+      expect.arrayContaining(["stampable.md", "future.md"]),
+    );
+    expect(result.left).toEqual(["stampable.md"]);
+    expect(result.manual.map((m) => m.doc)).toEqual(["future.md"]);
+    expect(result.stamped).toEqual([]);
+    expect(result.logEntry).toBeUndefined();
+    expect(result.exitCode).toBe(1);
+    expect(read(repo, "docs/okf/log.md")).toBe(LOG);
+  });
+
+  it("the CLI --only writes only the named doc, exits 0, and lists the left doc", () => {
+    const r = twoStaleRepo();
+    const before = read(r, "docs/okf/other.md");
+    const base = ["restamp", bundle(r), "--repo-root", r.dir];
+    const dryText = runCli([...base, "--only", "doc.md"]);
+    expect(dryText.status).toBe(0);
+    expect(dryText.stdout).toContain("LEFT other.md:");
+    expect(dryText.stdout).toContain("1 left (not named by --only)");
+    expect(read(r, "docs/okf/doc.md")).toBe(doc(T0, "", "src/a.ts"));
+    const out = runCli([...base, "--write", "--only", "doc.md", "--json"]);
+    expect(out.status).toBe(0);
+    const parsed = JSON.parse(out.stdout);
+    expect(parsed.left).toEqual(["other.md"]);
+    expect(parsed.stamped.map((s: { doc: string }) => s.doc)).toEqual([
+      "doc.md",
+    ]);
+    expect(read(r, "docs/okf/doc.md")).not.toBe(doc(T0, "", "src/a.ts"));
+    expect(read(r, "docs/okf/other.md")).toBe(before);
+  }, 30_000);
+
+  it("the CLI: an unknown --only name is exit 2 that lists the stale docs and writes nothing", () => {
+    const r = twoStaleRepo();
+    const before = read(r, "docs/okf/doc.md");
+    const out = runCli([
+      "restamp",
+      bundle(r),
+      "--repo-root",
+      r.dir,
+      "--write",
+      "--only",
+      "doc.md,ghost.md",
+    ]);
+    expect(out.status).toBe(2);
+    expect(out.stderr).toContain("--only");
+    expect(out.stderr).toContain("the stale docs are:");
+    expect(out.stderr).toContain("doc.md");
+    expect(read(r, "docs/okf/doc.md")).toBe(before);
+  }, 30_000);
+
+  it("the CLI: an empty --only value is a usage error", () => {
+    const r = twoStaleRepo();
+    const out = runCli([
+      "restamp",
+      bundle(r),
+      "--repo-root",
+      r.dir,
+      "--only",
+      "",
+    ]);
+    expect(out.status).toBe(2);
+    expect(out.stderr).toContain("--only");
+  }, 30_000);
+
+  it("the CLI: without --only the JSON has no left field", () => {
+    const r = twoStaleRepo();
+    const out = runCli(["restamp", bundle(r), "--repo-root", r.dir, "--json"]);
+    expect(out.status).toBe(0);
+    const parsed = JSON.parse(out.stdout);
+    expect("left" in parsed).toBe(false);
+    expect(parsed.stale).toEqual(
+      expect.arrayContaining(["doc.md", "other.md"]),
+    );
+  }, 30_000);
 });
 
 describe("restamp CLI", () => {

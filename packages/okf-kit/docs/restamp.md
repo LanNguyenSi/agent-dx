@@ -14,6 +14,9 @@ okf-kit restamp path/to/bundle --write
 # also add one entry to the bundle-root log.md
 okf-kit restamp path/to/bundle --write --log-entry "re-verified after the retry change in src/client.ts"
 
+# stamp only the docs you re-verified; the other stale docs are left and listed as left
+okf-kit restamp path/to/bundle --write --only doc.md,sub/x.md
+
 # the plan as JSON
 okf-kit restamp path/to/bundle --json
 ```
@@ -46,6 +49,14 @@ This differs from [the same-commit advice](staleness.md): committing the source 
 ## Which docs
 
 The stale set is the verdict of the `sources-fresh` rule itself, the same code `check` runs, not a reading of `check`'s output: a doc is stamped exactly when `check` reports a `STALE:` warning for it. A doc that is fresh, not assessable (shallow clone, untracked source, no valid stamp) or has no `sources` is left alone.
+
+## Stamping only some docs (`--only`)
+
+`--only <docs>` restricts the run to the docs you name, so a caller stamps only the docs it has actually re-verified. The names are bundle-relative doc paths (`doc.md`, `sub/x.md`), comma-separated and repeatable exactly as `--rule` is on `check` (`--only doc.md,sub/x.md --only log.md`). Each name is matched by its bundle-relative spelling, so `./doc.md` names `doc.md` and a name given twice counts once.
+
+Only the named docs are stamped, checked for an uncommitted source and written to `log.md`; the dry run and `--write` behave the same way. A stale doc the option does not name is left byte for byte and listed as `LEFT` (and under `left` in `--json`); it does not affect the exit code, which stays `0`. A dirty source of such a left-out doc does not refuse the run: the refusal looks only at the named docs. The `stale` set (and the `stale` list in `--json`) is not filtered; `left` plus `stamped` is it.
+
+Every name must be a doc `check` reports `STALE`. A name that spells no doc, or a doc that is not stale, is a usage error (exit 2) that names the offending spellings and lists the stale docs, raised before the first write, so nothing is stamped even when other names are fine. `--only` with an empty value is the same usage error (to stamp nothing, omit the option instead of naming nothing). Without `--only`, the text output, the `--json` output (no `left` field) and the exit codes are exactly as before.
 
 ## The new stamp
 
@@ -82,14 +93,15 @@ A doc over the 16 MiB [file size limit](check-catalog.md#file-size-limit) is not
 |--------|---------|
 | `-w, --write` | Rewrite the docs (and the log). Without it nothing is written. |
 | `--log-entry <text>` | Add one entry to the bundle-root `log.md` when a doc is re-stamped. |
+| `--only <docs>` | Stamp, refuse-check and log only these bundle-relative docs (comma-separated, repeatable, as `--rule` is on `check`); the stale docs it does not name are left as they are and listed as `left`. A name that is not a stale doc, or an empty value, is a usage error. |
 | `-r, --repo-root <path>` | Repo root the `sources` resolve against (auto-detected from the bundle dir when omitted). |
 | `--future-skew-minutes <n>` | How far ahead of the clock the new stamp may be, in minutes (default 10), as for `check`. A non-negative number; anything else is a usage error. |
-| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, oversized, logEntry }` (`oversized` is `[{ relPath, size, limit }]`; `logEntry` is `{ file, entry, date, placement }` where `placement` is `"heading"` when the entry sits under a `## <date>` heading and `"top"` when it goes at the top of the list; a `specUnknown` text is added when the spec version is unknown, see [Oversized files](#oversized-files)). |
+| `-j, --json` | Output `{ bundleDir, written, stale, stamped, refused, manual, oversized, logEntry }` (`oversized` is `[{ relPath, size, limit }]`; `logEntry` is `{ file, entry, date, placement }` where `placement` is `"heading"` when the entry sits under a `## <date>` heading and `"top"` when it goes at the top of the list; a `left` list of bundle-relative paths is added after `stale` when `--only` is used; a `specUnknown` text is added when the spec version is unknown, see [Oversized files](#oversized-files)). |
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
-| 0 | Nothing is refused or left for manual handling (including: no doc is stale). |
+| 0 | Nothing is refused or left for manual handling (including: no doc is stale). Stale docs `--only` left out do not change this. |
 | 1 | A source has uncommitted changes (nothing written), a doc is over the file size limit, or a doc needs manual handling (the others are still stamped under `--write`). |
-| 2 | Usage or tool error: unknown bundle directory, no git work tree, `--log-entry` with an empty text, without a root `log.md`, or with a log whose newest heading is later than today; `--log-entry` with a `log.md` that is a symbolic link; under `--write`, a doc or the log that is missing, is a special file or has more than one hard link, or an error while writing (see [Writing safely](#writing-safely)). |
+| 2 | Usage or tool error: unknown bundle directory, no git work tree, `--log-entry` with an empty text, without a root `log.md`, or with a log whose newest heading is later than today; `--log-entry` with a `log.md` that is a symbolic link; `--only` with a name that is not a stale doc of the bundle, or with an empty value; under `--write`, a doc or the log that is missing, is a special file or has more than one hard link, or an error while writing (see [Writing safely](#writing-safely)). |

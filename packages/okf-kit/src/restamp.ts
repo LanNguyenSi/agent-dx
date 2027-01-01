@@ -32,6 +32,16 @@ export interface RestampOptions {
   /** Text of one `log.md` entry to add when at least one doc is re-stamped. */
   logEntry?: string;
   /**
+   * `--only`: limit stamping, the dirty-source refusal and the log entry to
+   * these bundle-relative doc names (comma-separated, repeatable, as `--rule`
+   * is). A name must be a doc `check` reports STALE; one that names no doc or
+   * a doc that is not stale is a `UsageError` (exit 2) that lists the stale
+   * docs. The stale docs it does not name are left byte for byte and listed
+   * under `left`; the exit code is unaffected by them. Undefined: every stale
+   * doc is stamped, as before.
+   */
+  only?: string[];
+  /**
    * Clock-skew allowance in seconds: how far ahead of the clock a stamp may
    * be before `sources-fresh-future` flags it (default
    * `DEFAULT_FUTURE_SKEW_SECONDS`; CLI: `--future-skew-minutes`).
@@ -72,6 +82,12 @@ export interface RestampResult {
   written: boolean;
   /** Docs `check` reports STALE, whatever came of them. */
   stale: string[];
+  /**
+   * Stale docs left byte for byte because `--only` did not name them. Present
+   * only when `--only` was given (empty when it named every stale doc); absent
+   * otherwise, so the `--json` output is unchanged without the option.
+   */
+  left?: string[];
   stamped: PlannedStamp[];
   /** A source with uncommitted changes: nothing at all is written. */
   refused: RefusedRestamp[];
@@ -95,10 +111,18 @@ const TIMESTAMP_PATH = ["timestamp"];
 const GENERATED_AT_PATH = ["generated", "at"];
 
 /**
- * `okf-kit restamp <bundleDir> [--write] [--log-entry <text>]`: sets the
- * stamp of every doc `check` reports STALE to the current UTC time. The stale
- * set is the `sources-fresh` rule's own verdict (`isStaleFinding`), not a
- * reading of `check`'s output.
+ * `okf-kit restamp <bundleDir> [--write] [--log-entry <text>] [--only <docs>]`:
+ * sets the stamp of every doc `check` reports STALE to the current UTC time.
+ * The stale set is the `sources-fresh` rule's own verdict (`isStaleFinding`),
+ * not a reading of `check`'s output.
+ *
+ * With `--only <docs>` (comma-separated, repeatable, as `--rule` is on `check`)
+ * only the named bundle-relative docs are stamped, refused-checked and
+ * logged; the stale docs it does not name are left byte for byte and listed
+ * under `left` (in text and in `--json`), and they do not change the exit code.
+ * Every name must be a stale doc of this bundle; one that names no doc or a
+ * doc that is not stale is a `UsageError` (exit 2) listing the stale docs,
+ * raised before the first write even when the other names are fine.
  *
  * A stamp is a claim that the doc was verified against the sources as they
  * are, and `sources-fresh` accepts it only when the doc's own commit lands at
@@ -197,6 +221,32 @@ export function runRestamp(
   };
   const docsByPath = new Map(ctx.docs.map((doc) => [doc.relPath, doc]));
 
+  // `--only`: restrict what is stamped, refused and logged to the named docs.
+  // Every name must be a doc `check` reports STALE for this bundle (a name
+  // that spells no doc, or a doc that is not stale, is a usage error raised
+  // before the first write, even when the other names are fine); the stale
+  // docs it does not name are collected under `left` and left byte for byte.
+  // Names are matched by their bundle-relative spelling (`./doc.md` and
+  // `doc.md` are the same doc; a name given twice counts once).
+  let activeDocs = staleDocs;
+  if (options.only !== undefined) {
+    const staleSet = new Set(staleDocs);
+    const requested = [
+      ...new Set(options.only.map((name) => normalizeBundleRel(name))),
+    ];
+    const notStamped = requested.filter((name) => !staleSet.has(name));
+    if (notStamped.length > 0) {
+      const listed = (paths: string[]): string =>
+        paths.length > 0 ? paths.map((p) => `\`${p}\``).join(", ") : "(none)";
+      throw new UsageError(
+        `--only names docs relative to the bundle that \`check\` reports STALE (e.g. \`doc.md\`); not stale or not in the bundle: ${listed(notStamped)}; the stale docs are: ${listed(staleDocs)}`,
+      );
+    }
+    const requestedSet = new Set(requested);
+    activeDocs = staleDocs.filter((docPath) => requestedSet.has(docPath));
+    result.left = staleDocs.filter((docPath) => !requestedSet.has(docPath));
+  }
+
   // The stamp must follow the source commit: a source with uncommitted
   // changes is not a commit yet, so the stamp would vouch for content that
   // has not landed, and the commit that lands it could still carry a date the
@@ -208,7 +258,9 @@ export function runRestamp(
   // `--repo-root` names them through a symlinked alias (for example /tmp
   // against /private/tmp), the exclusion has to spell them the same way, so
   // both roots are resolved before the paths are cut relative to them
-  // (`physicalDir`, the same shared resolution the freshness rules use).
+  // (`physicalDir`, the same shared resolution the freshness rules use). Under
+  // `--only` only the named docs are looked at here: a dirty source of a stale
+  // doc the option left out does not refuse the run.
   const realRepoRoot = physicalDir(repoRoot);
   const realBundleDir = physicalDir(resolvedBundleDir);
   const bundleFiles = [...ctx.docs, ...ctx.oversizedDocs].map((d) =>
@@ -217,7 +269,7 @@ export function runRestamp(
       .split(path.sep)
       .join("/"),
   );
-  for (const docPath of staleDocs) {
+  for (const docPath of activeDocs) {
     const doc = docsByPath.get(docPath);
     for (const source of getValidSources(doc?.frontmatter.parsed) ?? []) {
       const dirty = isSourceDirty(
@@ -249,7 +301,7 @@ export function runRestamp(
   const nowSeconds = Math.floor((options.now ?? Date.now)() / 1000);
   const skewSeconds = options.futureSkewSeconds ?? DEFAULT_FUTURE_SKEW_SECONDS;
   const edits = new Map<string, string>();
-  for (const docPath of staleDocs) {
+  for (const docPath of activeDocs) {
     const doc = docsByPath.get(docPath) as BundleDoc;
     const previousMs = getTimestampEpochMs(doc.frontmatter.parsed);
     if (previousMs === undefined) {
@@ -331,6 +383,17 @@ function isDirectory(absPath: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * A `--only` name spelled the way a bundle doc's `relPath` is: forward
+ * slashes, no `.` segments or leading `./`, no trailing slash, so `./doc.md`
+ * and `doc.md` name the same doc.
+ */
+function normalizeBundleRel(name: string): string {
+  let n = path.posix.normalize(name.split("\\").join("/"));
+  if (n.length > 1 && n.endsWith("/")) n = n.slice(0, -1);
+  return n;
 }
 
 /** `YYYY-MM-DDTHH:MM:SSZ`, the spelling bundles stamp with. */
@@ -442,6 +505,9 @@ export function renderRestampText(result: RestampResult): string {
   for (const m of result.manual) {
     lines.push(`MANUAL ${visible(m.doc)}: ${visible(m.reason)}`);
   }
+  for (const d of result.left ?? []) {
+    lines.push(`LEFT ${visible(d)}: stale, not named by --only, left as it is`);
+  }
   for (const d of result.oversized) {
     lines.push(
       `OVERSIZED ${visible(d.relPath)}: ${d.size} bytes, over the ${describeLimit(d.limit)} limit; not read, not judged stale, not stamped`,
@@ -460,13 +526,17 @@ export function renderRestampText(result: RestampResult): string {
   } else if (result.stale.length === 0) {
     lines.push("no doc is stale, nothing to re-stamp");
   }
+  const leftSuffix =
+    result.left && result.left.length > 0
+      ? `, ${result.left.length} left (not named by --only)`
+      : "";
   if (result.refused.length > 0) {
     lines.push(
-      `0 re-stamped (refused, nothing written), ${result.refused.length} refused, ${result.manual.length} need manual handling`,
+      `0 re-stamped (refused, nothing written), ${result.refused.length} refused, ${result.manual.length} need manual handling${leftSuffix}`,
     );
   } else {
     lines.push(
-      `${result.stamped.length} ${result.written ? "re-stamped" : "to re-stamp (dry run, pass --write to rewrite)"}, ${result.refused.length} refused, ${result.manual.length} need manual handling`,
+      `${result.stamped.length} ${result.written ? "re-stamped" : "to re-stamp (dry run, pass --write to rewrite)"}, ${result.refused.length} refused, ${result.manual.length} need manual handling${leftSuffix}`,
     );
   }
   return lines.join("\n") + "\n";
@@ -479,6 +549,7 @@ export function renderRestampJson(result: RestampResult): string {
         bundleDir: result.bundleDir,
         written: result.written,
         stale: result.stale,
+        ...(result.left !== undefined ? { left: result.left } : {}),
         stamped: result.stamped,
         refused: result.refused,
         manual: result.manual,
