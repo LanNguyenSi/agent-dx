@@ -1787,6 +1787,22 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
     }
   });
 
+  it("a report that would hold the token is refused as a whole: exit 2, no report", async () => {
+    // The stub's token is the directory of a spec the pull request removes.
+    const s = await build({
+      merged: { [`${TOKEN}/spec.md`]: otherSpec("token-spec") },
+    });
+    await s.repo.commit({ [`${TOKEN}/spec.md`]: null }, "remove");
+    const m = keepLanded(await land(s, "squash"));
+    hostOf(m, m.merge);
+    const result = await run(m, ["--merged"]);
+    expect([result.code, result.stdout, result.stderr]).toEqual([
+      2,
+      "",
+      "spec-gate: approve-check: an output held the token and was withheld; nothing is reported\n",
+    ]);
+  });
+
   it("--merged takes no value: a value after it is an argument the verb does not know, exit 2", async () => {
     hostOf(BY.squash, BY.squash.merge);
     const result = await run(BY.squash, ["--merged", "yes"]);

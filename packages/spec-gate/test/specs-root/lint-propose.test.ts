@@ -6,7 +6,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { lintSpecDir, type LintReport } from "../../src/lint/index.js";
 import { proposeSpecDir } from "../../src/state/index.js";
 import { land } from "../approve/helpers.js";
@@ -56,30 +56,6 @@ describe("lint under the spec root", { timeout: 120_000 }, () => {
     )!.message;
     expect(message).toContain("docs/specs/<name>");
   });
-
-  it.each([
-    ["spec-off-layout", { at: `specs/${ID}`, propose: false }],
-    ["log-ignored", { propose: false }],
-  ])(
-    "a spec root that holds the token is withheld in %s",
-    async (code, options) => {
-      const s = await rooted("madeUpToken0123", options);
-      if (code === "log-ignored") {
-        fs.writeFileSync(path.join(s.dir, ".gitignore"), "*.log\n");
-        fs.writeFileSync(path.join(s.spec, "bindings.log"), "a log line\n");
-      }
-      vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
-      try {
-        const message = lintFinal(s).errors.find(
-          (f) => f.code === code,
-        )?.message;
-        expect(message).toContain("(withheld: it holds GITHUB_TOKEN)/");
-        expect(message).not.toContain("madeUpToken");
-      } finally {
-        vi.unstubAllEnvs();
-      }
-    },
-  );
 
   it("root absent: a spec directory under docs/specs is spec-off-layout", async () => {
     const s = await rooted(null, { at: `docs/specs/${ID}`, propose: false });

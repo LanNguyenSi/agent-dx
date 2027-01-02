@@ -854,6 +854,10 @@ describe("the one line a message carries of git's stderr", () => {
       "the token stands in other lines than the one that would be shown",
       "fatal: the real reason\nremote: madeUp\nToken0123\n",
     ],
+    [
+      "the token crosses the bound of the bytes a line is taken from",
+      `${cutInside("fatal: the credential madeUp\n")}Token0123 was refused\n`,
+    ],
   ])(
     "a token with a line break inside withholds the text: %s",
     (_name, written) => {

@@ -35,7 +35,6 @@ import {
   type DriftRequest,
   type DriftResult,
 } from "./types.js";
-import { shownText } from "../token-variable.js";
 
 class Refusal extends Error {
   readonly code: string;
@@ -205,7 +204,7 @@ function judge(specDir: string, request: DriftRequest): DriftReport {
     if (hitNg.size === 0 && hitBindings.size === 0) continue;
     for (const id of hitNg) interrupt.add(id);
     hits.push({
-      path: shownText(p),
+      path: p,
       nongoals: [...hitNg].sort(),
       bindings: [...hitBindings].sort(),
     });

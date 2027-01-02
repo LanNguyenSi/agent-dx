@@ -1240,8 +1240,8 @@ something attached, `-tVALUE`, is reported as `-t<redacted>`; the value of
 `--name value` is not part of the report at all; an option name is kept as
 given, also when it holds a line break, and its value is masked). A bare
 argument there is not an option: it is reported as an unknown command and
-printed as it is, so the token is passed in `GITHUB_TOKEN` only, never on the
-command line.
+printed as it is, unless it holds the value of `GITHUB_TOKEN`, so the token is
+passed in `GITHUB_TOKEN` only, never on the command line.
 
 A host that answers with an error or cannot be reached is not a refusal: the
 conditions that needed its facts are `host-failed`, the report is printed and
@@ -1269,7 +1269,8 @@ The token is not printed:
   repeated on stderr, so a token passed as `--token=...` by mistake after the
   verb name is not printed either. Before the verb name the program handles
   the argument and repeats it on stderr (see "Exit codes"): a token put
-  there by mistake is printed;
+  there by mistake is printed, unless it is the value of `GITHUB_TOKEN`
+  ([commands.md](commands.md#no-output-shows-the-token));
 - before anything is written, both outputs and the report behind them are
   searched for the token, as it is, as a JSON text holds it, and with control
   characters and format marks read as `?` in both: the token that is sent, with

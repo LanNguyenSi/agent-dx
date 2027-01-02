@@ -67,7 +67,6 @@ import {
   type TreeEntry,
   type TreeListing,
 } from "./tree.js";
-import { shownText } from "../token-variable.js";
 
 export { MAX_LISTING_BYTES, MAX_TREE_ENTRIES };
 
@@ -217,7 +216,7 @@ function checkCandidate(
   if (at === null || (at.status === "draft" && candidate.logs.length === 0)) {
     return [];
   }
-  const path = shownText(displayPath(candidate.key));
+  const path = displayPath(candidate.key);
   const why = at.status !== "draft" ? `status ${at.status}` : `a ${LOG_NAME}`;
   const findings: RepoCheckFinding[] = [];
   const add = (code: RepoCheckCode, message: string, where = path): void => {
@@ -255,7 +254,7 @@ function checkCandidate(
       add(
         "log-removed",
         `the ${LOG_NAME} of the spec ${at.id} exists at the diff base and is not a regular file at this path at HEAD; a merged log is never removed`,
-        shownText(displayPath(log)),
+        displayPath(log),
       );
     }
   }
@@ -294,7 +293,7 @@ function headLayoutSpecs(
   }
   if (specs.length > MAX_SPEC_FILES) {
     throw new TreeTooLargeError(
-      `HEAD changes more than ${MAX_SPEC_FILES} files named ${SPEC_NAME} under ${shownText(root)}/`,
+      `HEAD changes more than ${MAX_SPEC_FILES} files named ${SPEC_NAME} under ${root}/`,
     );
   }
   return { specs, withLog };
@@ -332,7 +331,7 @@ function checkHeadLogs(
     const now = read.get(entry.oid)!;
     if (now === null || now.status !== "proposed") continue;
     findings.push({
-      path: shownText(displayPath(key)),
+      path: displayPath(key),
       code: "log-missing",
       message: `the spec ${now.id} is proposed at HEAD and no regular ${LOG_NAME} lies beside it in the tree; propose writes the log with the status, so it was not committed, for example because an ignore rule matches it (git check-ignore -v shows which rule)`,
     });
@@ -387,9 +386,9 @@ function checkRootChanged(
       const why =
         at.status !== "draft" ? `status ${at.status}` : `a ${LOG_NAME}`;
       byPath.set(path, {
-        path: shownText(path),
+        path,
         code: "specs-root-moved",
-        message: `the spec ${at.id} (${why} ${where}) lies under the spec root ${shownText(oldRoot)}/ ${where}, and specs_root is ${shownText(newRoot)} at HEAD; the root is set once, because the propose and bind records of a protected spec point at its path, so a repository that holds such a spec keeps its root`,
+        message: `the spec ${at.id} (${why} ${where}) lies under the spec root ${oldRoot}/ ${where}, and specs_root is ${newRoot} at HEAD; the root is set once, because the propose and bind records of a protected spec point at its path, so a repository that holds such a spec keeps its root`,
       });
     }
   }

@@ -413,6 +413,8 @@ would write it stops with `token-in-output` and writes nothing. The same guard
 covers what the command prints: it prints nothing on stdout, every text on its
 way to stderr is checked, and one that would hold the token (a path an argument named, for
 example) is replaced by the one line naming `token-in-output` and exits 2.
+What holds for the output of every verb is in
+[commands.md](commands.md#no-output-shows-the-token).
 
 ### Carrying a greenfield spec over
 

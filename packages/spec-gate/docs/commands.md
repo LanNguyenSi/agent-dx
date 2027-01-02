@@ -173,28 +173,38 @@ Otherwise control characters and format marks become `?` and the field is cut
 after 200 characters (three dots mark the cut). An empty or unset token
 withholds nothing.
 
-## A path or a name that holds the token
+## No output shows the token
 
-A path, a ref or a name that a message or a report takes from git or from the
-file system is checked for `GITHUB_TOKEN` in the same forms, before anything
-changes it, and one that holds it is shown as `(withheld: it holds
-GITHUB_TOKEN)`. It is not cut and, without the token, shown as before. This
-holds for:
+What spec-gate writes to stdout and stderr does not show the value of
+`GITHUB_TOKEN`, apart from the text you asked to print (the last point below).
+All of it leaves through the writers of the command line, which look for the
+token as it is, as a JSON text holds it, and with control characters and format
+marks read as `?`. An unset or empty variable withholds nothing; any other
+value, however short, is looked for.
 
-- the changed paths of `spec-changes-config` (`lint` and `propose`);
-- the hit paths of `drift`;
-- the other spec directory, the log path and the spec root that the
-  `bindings-log` rule names;
-- the name of an entry of `evidence/` that is no `TP-<n>.jsonl` file;
-- the paths and the spec roots of `repo-check`;
-- the remote, the branch and the `--repo` directory that `intake` names when a
-  git call fails.
+- In a message, a line that holds the token is replaced as a whole, its opening
+  words included, by `(withheld: it holds GITHUB_TOKEN)`, and every other line
+  stays. The message is replaced as a whole when the token spans a line break.
+  An error of `intake file` keeps its code in front of these words, and an
+  unexpected error keeps its opening words.
+- In a JSON report, each string and each key is checked by itself before the
+  report is serialised, and one that holds the token is replaced by the same
+  words. The line stays valid JSON.
+- Only the output changes. Rules, reports and comparisons work on the real
+  paths and names, so findings, counts and exit codes are what they are
+  without the token in them. Where a verb refuses its whole output because it
+  holds the token, it still does.
+- Text you asked to print stays as it is: the briefing of `export` and the
+  listing of `source-lines` are the text of your files. A path `export` itself
+  puts into the briefing is withheld.
 
-`intake file` prints any other message that holds the token, such as one that
-names the source or an attachment, as its error code followed by the same
-words. An unexpected error of any verb whose text holds the token is replaced
-as a whole. Messages that repeat the `<spec-dir>` or another argument as it was
-given, outside `intake file`, are not checked.
+Not covered: the token in another encoding (git writes some control characters
+of a path as octal escapes), the output of other programs, and one limit of the
+local git calls of `intake`, which are asynchronous and keep only the first
+8 KiB of stderr: a token with a line break inside that crosses that bound is
+not found, and the part in front of the bound can be shown. This section is
+about the two streams; what holds for a file spec-gate writes is said where the
+file is described.
 
 ## Integration branch other than main
 

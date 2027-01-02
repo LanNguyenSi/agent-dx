@@ -66,7 +66,6 @@ import { checkIgnore, describeIgnore } from "../git/exec.js";
 import { specsRootAt } from "../git/config.js";
 import { valueOf } from "../inputs.js";
 import type { GitInputs, RuleContext, RuleDef, RuleFinding } from "../types.js";
-import { shownText } from "../../token-variable.js";
 
 const LOG = BINDINGS_LOG_FILE;
 const BINDINGS = "bindings.yaml";
@@ -170,15 +169,13 @@ function checkHistory(
       found.push(
         at(
           "spec-moved",
-          `the spec ${id} was at ${shownText(kin.path)} at the diff base, with a ${LOG} or a status other than draft, and is gone from there; a proposed spec keeps its directory`,
+          `the spec ${id} was at ${kin.path} at the diff base, with a ${LOG} or a status other than draft, and is gone from there; a proposed spec keeps its directory`,
         ),
       );
     }
     if (kin.log === null) continue;
     const where =
-      kin.path === specPath
-        ? ""
-        : ` (the spec ${id} at ${shownText(kin.path)})`;
+      kin.path === specPath ? "" : ` (the spec ${id} at ${kin.path})`;
     if (headLog === null) {
       found.push(
         at(
@@ -240,7 +237,7 @@ function logIgnoredFindings(
   return [
     at(
       "log-ignored",
-      `${shownText(logPath)} is not tracked and git ignores it (${describeIgnore(verdict)}); the log must be committed with the spec, so add an exception for it (for example !${shownText(root)}/*/${LOG}) or track it with git add -f`,
+      `${logPath} is not tracked and git ignores it (${describeIgnore(verdict)}); the log must be committed with the spec, so add an exception for it (for example !${root}/*/${LOG}) or track it with git add -f`,
     ),
   ];
 }
@@ -264,7 +261,7 @@ function checkLogContent(ctx: RuleContext): RuleFinding[] {
     return [
       at(
         "spec-off-layout",
-        `the spec directory is not ${shownText(root)}/<name>, one level below the spec root ${shownText(root)}/ of the repository; a spec is proposed and checked there only`,
+        `the spec directory is not ${root}/<name>, one level below the spec root ${root}/ of the repository; a spec is proposed and checked there only`,
       ),
     ];
   }

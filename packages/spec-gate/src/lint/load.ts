@@ -37,7 +37,6 @@ import type {
   Loaded,
   RuleFinding,
 } from "./types.js";
-import { shownText } from "../token-variable.js";
 
 export const SPEC_FILE = "spec.md";
 export const TESTPLAN_FILE = "testplan.yaml";
@@ -150,20 +149,19 @@ export function loadEvidence(
   for (const entry of [...entries].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const rel = `${EVIDENCE_DIR}/${entry.name}`;
     if (!EVIDENCE_FILE_RE.test(entry.name)) {
-      const shown = `${EVIDENCE_DIR}/${shownText(entry.name)}`;
       if (entry.isFile()) {
         sink.add("format", {
-          file: shown,
+          file: rel,
           path: "$",
           code: "evidence-layout",
-          message: `${shown} is not named TP-<n>.jsonl: the only files of ${EVIDENCE_DIR}/ are one per test-plan row, JSON Lines, both phases in the row's file`,
+          message: `${rel} is not named TP-<n>.jsonl: the only files of ${EVIDENCE_DIR}/ are one per test-plan row, JSON Lines, both phases in the row's file`,
         });
       } else {
         sink.add("file", {
-          file: shown,
+          file: rel,
           path: "$",
           code: "input-not-regular",
-          message: `${shown} is not a regular file: the only entries of ${EVIDENCE_DIR}/ are regular TP-<n>.jsonl files`,
+          message: `${rel} is not a regular file: the only entries of ${EVIDENCE_DIR}/ are regular TP-<n>.jsonl files`,
         });
       }
       broken += 1;

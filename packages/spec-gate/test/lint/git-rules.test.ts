@@ -329,25 +329,6 @@ describe("base-commit-not-ancestor and commands-ref-not-ancestor", () => {
 });
 
 describe("spec-changes-config", () => {
-  it("a changed path that holds the token is withheld", async () => {
-    const { repo, c1 } = await plainHistory();
-    await repo.commit(
-      {
-        ".spec-gate/madeUpToken0123": "x\n",
-        ...specFiles({ base: c1, ref: c1 }),
-      },
-      "spec and config",
-    );
-    vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
-    try {
-      expect(
-        ofRule(lintIn(repo, DEFAULT), "spec-changes-config").map((f) => f.file),
-      ).toEqual(["repo:(withheld: it holds GITHUB_TOKEN)"]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   gitCase(
     "spec-changes-config",
     "pass",

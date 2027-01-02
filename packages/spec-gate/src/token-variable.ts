@@ -1,8 +1,9 @@
 /**
  * The environment variable the host token is read from, the one no git child
  * process is given (`gitEnv` in `src/git/runner.ts`), the checks and the
- * display form that keep the token out of an output, and the character class that masks a text
- * from a repository (here because {@link holdsToken} knows the masked form).
+ * display forms that keep the token out of an output, and the character class
+ * that masks a text from a repository (here because {@link holdsToken} knows
+ * the masked form).
  * Kept apart from the host construction so the git runner can name the
  * variable and withhold the token without importing the host adapters;
  * `src/cli-host.ts` still exports the variable name, `readToken` and
@@ -50,14 +51,58 @@ export function holdsToken(text: string, token: string): boolean {
   );
 }
 
+/** What stands in an output in place of a text that holds the token. */
+const WITHHELD = `(withheld: it holds ${TOKEN_VARIABLE})`;
+
 /**
- * The display form of a text that was taken from git or from a path: fixed
- * words in its place when it holds the token of the environment (see
- * {@link holdsToken}), else the text as it is, neither masked nor cut. It is
- * asked about the text as it was read, before anything changes it.
+ * The display form of one text: {@link WITHHELD} in its place when it holds
+ * the token of the environment (see {@link holdsToken}), else the text as it
+ * is, neither masked nor cut. It is asked about the text before anything
+ * changes it.
  */
 export function shownText(text: string): string {
-  return holdsToken(text, readToken(process.env))
-    ? `(withheld: it holds ${TOKEN_VARIABLE})`
-    : text;
+  return holdsToken(text, readToken(process.env)) ? WITHHELD : text;
+}
+
+/**
+ * The display form of a message of one or more lines: a line that holds the
+ * token gives way to the fixed words and every other line stays. The message
+ * gives way as a whole when what is left still holds the token, as it does
+ * for a token that spans a line break.
+ */
+export function shownLines(text: string): string {
+  const token = readToken(process.env);
+  if (!holdsToken(text, token)) return text;
+  const lines = text.split("\n");
+  const held = lines.map((line) => holdsToken(line, token));
+  const rest = lines.map((line, i) => (held[i] ? "" : line)).join("\n");
+  if (holdsToken(rest, token)) {
+    return text.endsWith("\n") ? `${WITHHELD}\n` : WITHHELD;
+  }
+  return lines.map((line, i) => (held[i] ? WITHHELD : line)).join("\n");
+}
+
+/**
+ * A `JSON.stringify` replacer that puts a report into its display form, field
+ * by field and before it is serialised, so the JSON stays valid: every string
+ * and every key is a {@link shownText}. Two keys of one object that both give
+ * way are told apart by a number, so no field is lost.
+ */
+export function shownJsonValue(_key: string, value: unknown): unknown {
+  if (typeof value === "string") return shownText(value);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return value;
+  }
+  const entries = Object.entries(value);
+  if (entries.every(([key]) => shownText(key) === key)) return value;
+  const taken = new Set<string>();
+  return Object.fromEntries(
+    entries.map(([key, field]) => {
+      const shown = shownText(key);
+      let name = shown;
+      for (let n = 2; taken.has(name); n += 1) name = `${shown} ${n}`;
+      taken.add(name);
+      return [name, field];
+    }),
+  );
 }

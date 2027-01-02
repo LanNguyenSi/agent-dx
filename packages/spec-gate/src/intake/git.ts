@@ -42,7 +42,6 @@ export type {
   ProcessOptions,
   ProcessRun,
 } from "../git/runner.js";
-import { shownText } from "../token-variable.js";
 
 /**
  * The default timeout of a `git` call, in milliseconds; a run can set another
@@ -236,7 +235,7 @@ export async function requireCheckedRepo(
   if (found.toplevel === null) {
     throw new IntakeError(
       "repo-invalid",
-      `--repo ${JSON.stringify(shownText(repoDir))} is not inside a git work tree (${found.reason})`,
+      `--repo ${JSON.stringify(repoDir)} is not inside a git work tree (${found.reason})`,
     );
   }
 }
@@ -267,7 +266,7 @@ export async function requireConfiguredRemote(
   if (url === null || url.trim() === "") {
     throw new IntakeError(
       "no-remote",
-      `remote ${JSON.stringify(shownText(remote))} is not configured in this repository`,
+      `remote ${JSON.stringify(remote)} is not configured in this repository`,
     );
   }
 }
@@ -331,14 +330,14 @@ export async function remoteDefaultBranch(
   } catch (err) {
     throw new IntakeError(
       "no-remote",
-      `remote ${JSON.stringify(shownText(remote))} cannot be read: ${failureReason(err)}`,
+      `remote ${JSON.stringify(remote)} cannot be read: ${failureReason(err)}`,
     );
   }
   const m = /^ref:\s+(\S+)\s+HEAD\s*$/m.exec(out);
   if (!m) {
     throw new IntakeError(
       "no-default-branch",
-      `remote ${JSON.stringify(shownText(remote))} names no default branch`,
+      `remote ${JSON.stringify(remote)} names no default branch`,
     );
   }
   const target = m[1]!;
@@ -354,7 +353,7 @@ export async function remoteDefaultBranch(
   if (named === null || named.trim() !== branch) {
     throw new IntakeError(
       "bad-default-branch",
-      `the HEAD of remote ${JSON.stringify(shownText(remote))} does not name a branch under ${HEADS}; refused`,
+      `the HEAD of remote ${JSON.stringify(remote)} does not name a branch under ${HEADS}; refused`,
     );
   }
   return branch;
@@ -369,7 +368,7 @@ export function parseFetchHead(content: string, branch: string): string {
   const failed = (why: string): IntakeError =>
     new IntakeError(
       "fetch-failed",
-      `cannot fetch ${JSON.stringify(shownText(branch))}: ${why}`,
+      `cannot fetch ${JSON.stringify(branch)}: ${why}`,
     );
   const entries = content.split("\n").filter((l) => l !== "");
   if (entries.length !== 1) {
@@ -401,7 +400,7 @@ export async function remoteHeadCommit(
   const failed = (why: string): IntakeError =>
     new IntakeError(
       "fetch-failed",
-      `cannot fetch ${JSON.stringify(shownText(branch))} from ${JSON.stringify(shownText(remote))}: ${why}`,
+      `cannot fetch ${JSON.stringify(branch)} from ${JSON.stringify(remote)}: ${why}`,
     );
   let fetchHead: string;
   try {

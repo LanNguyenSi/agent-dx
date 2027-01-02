@@ -615,6 +615,23 @@ it("--check on an unchanged file exits 0 with status ok and does not fetch", asy
   });
 });
 
+// The report of the check reaches the writer as serialised text.
+it("--check withholds a field of its report that holds the token", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const args = ["intake", "file", ticket, "--id", "sg-held-check"];
+  expect((await runCli(args, fx.repo)).code).toBe(0);
+  const run = await runCli([...args, "--check"], fx.repo, {
+    ...process.env,
+    GITHUB_TOKEN: "status",
+  });
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  expect(JSON.parse(run.stdout)).toEqual({
+    "(withheld: it holds GITHUB_TOKEN)": "ok",
+    gate_version: GATE_VERSION,
+  });
+});
+
 it("--check after a changed file exits 1 and names the changed, added and removed line ids", async () => {
   const fx = await makeFixture();
   writeTicket(fx.repo, "alpha\nbravo\n");
@@ -1509,13 +1526,13 @@ const renamedRemote = async (fx: Fixture): Promise<string[]> => {
   return ["--remote", TOKEN];
 };
 
-// A name that holds the token is withheld where the message names it; a
-// message the verb words around a path that holds it is withheld after its code.
+// A message of this verb that holds the token keeps its code and gives way
+// after it: a name of a remote, a branch or a directory, and a path.
 it.each<[string, Withheld, string]>([
   [
     "a remote that is not configured",
     async () => ["--remote", TOKEN],
-    `no-remote: remote "${HELD}" is not configured`,
+    "no-remote",
   ],
   [
     "a remote that cannot be read",
@@ -1523,7 +1540,7 @@ it.each<[string, Withheld, string]>([
       await git(fx.repo, "remote", "add", TOKEN, path.join(fx.root, "gone"));
       return ["--remote", TOKEN];
     },
-    `no-remote: remote "${HELD}" cannot be read: `,
+    "no-remote",
   ],
   [
     "a remote that names no default branch",
@@ -1534,7 +1551,7 @@ it.each<[string, Withheld, string]>([
       );
       return renamedRemote(fx);
     },
-    `no-default-branch: remote "${HELD}" names no default branch`,
+    "no-default-branch",
   ],
   [
     "a remote whose HEAD names no branch",
@@ -1543,12 +1560,12 @@ it.each<[string, Withheld, string]>([
       fs.writeFileSync(path.join(fx.remote, "HEAD"), "ref: refs/tags/trunk\n");
       return renamedRemote(fx);
     },
-    `bad-default-branch: the HEAD of remote "${HELD}" does not name`,
+    "bad-default-branch",
   ],
   [
     "a branch and a remote of a failed fetch",
     async (fx) => [...(await renamedRemote(fx)), "--branch", TOKEN],
-    `fetch-failed: cannot fetch "${HELD}" from "${HELD}": `,
+    "fetch-failed",
   ],
   [
     "a --repo directory that is no work tree",
@@ -1557,14 +1574,14 @@ it.each<[string, Withheld, string]>([
       fs.mkdirSync(dir);
       return ["--repo", dir];
     },
-    `repo-invalid: --repo "${HELD}" is not inside a git work tree`,
+    "repo-invalid",
   ],
   [
     "an attachment path",
     async () => ["--attach", `${TOKEN}.png`],
-    `attachment-missing: ${HELD}`,
+    "attachment-missing",
   ],
-])("intake file withholds the token in %s", async (_name, prepare, shown) => {
+])("intake file withholds the token in %s", async (_name, prepare, code) => {
   const fx = await makeFixture();
   const ticket = writeTicket(fx.repo);
   const args = await prepare(fx);
@@ -1574,7 +1591,7 @@ it.each<[string, Withheld, string]>([
     { ...process.env, GITHUB_TOKEN: TOKEN },
   );
   expect(run.code).toBe(2);
-  expect(run.stderr).toContain(`spec-gate: ${shown}`);
+  expect(run.stderr).toBe(`spec-gate: ${code}: ${HELD}\n`);
   expect(run.stderr + run.stdout).not.toContain(TOKEN);
 });
 
@@ -3410,14 +3427,6 @@ it("FETCH_HEAD must hold exactly one for-merge entry for this branch", () => {
     expect(() => parseFetchHead(content, "main"), label).toThrow(
       /fetch-failed/,
     );
-  }
-  vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
-  try {
-    expect(() => parseFetchHead("", "madeUpToken0123")).toThrow(
-      'cannot fetch "(withheld: it holds GITHUB_TOKEN)"',
-    );
-  } finally {
-    vi.unstubAllEnvs();
   }
 });
 

@@ -1,16 +1,25 @@
 import js from "@eslint/js";
 import tsParser from "@typescript-eslint/parser";
 
-// Every byte to stderr goes through the one writer in src/cli.ts, which
-// escapes the text, so no other code of src may reach `process.stderr`.
-const STDERR_MESSAGE =
-  "write to stderr through writeErr in src/cli.ts, which escapes the text";
-const STDERR_SELECTORS = [
-  "MemberExpression[object.name='process'][property.name='stderr']",
-  "MemberExpression[object.name='process'][property.value='stderr']",
-  "VariableDeclarator[init.name='process'] > ObjectPattern > Property[key.name='stderr']",
-  "ImportDeclaration[source.value=/^(node:)?process$/] > ImportSpecifier[imported.name='stderr']",
-].map((selector) => ({ selector, message: STDERR_MESSAGE }));
+// Every write to stdout and stderr goes through the writers of src/cli.ts,
+// which withhold the token and escape what they print, so no other code of src
+// may reach a stream.
+const STREAM_MESSAGE =
+  "write through the writers of src/cli.ts, which withhold the token";
+const STREAM = "/^std(out|err)$/";
+const STREAM_SELECTORS = [
+  `MemberExpression[object.name='process'][property.name=${STREAM}]`,
+  `MemberExpression[object.name='process'][property.value=${STREAM}]`,
+  `MemberExpression[object.property.name='process'][property.name=${STREAM}]`,
+  `VariableDeclarator[init.name='process'] > ObjectPattern > Property[key.name=${STREAM}]`,
+  `ImportDeclaration[source.value=/^(node:)?process$/] > ImportSpecifier[imported.name=${STREAM}]`,
+  "ImportDeclaration[source.value=/^(node:)?console$/]",
+  "CallExpression[callee.property.name=/^(write|writeSync|writeFile|writeFileSync|appendFile|appendFileSync)$/][arguments.0.value=1]",
+  "CallExpression[callee.property.name=/^(write|writeSync|writeFile|writeFileSync|appendFile|appendFileSync)$/][arguments.0.value=2]",
+  "Literal[value=/^\\u002Fdev\\u002F(stdout|stderr|tty)$/]",
+  "MemberExpression[object.name='process'][property.name='emitWarning']",
+  "Property[key.name='stdio'] Literal[value='inherit']",
+].map((selector) => ({ selector, message: STREAM_MESSAGE }));
 
 export default [
   {
@@ -35,7 +44,8 @@ export default [
   {
     files: ["src/**/*.ts"],
     rules: {
-      "no-restricted-syntax": ["error", ...STDERR_SELECTORS],
+      "no-console": "error",
+      "no-restricted-syntax": ["error", ...STREAM_SELECTORS],
     },
   },
   {
@@ -59,10 +69,10 @@ export default [
       // The import-path rule above sees only static imports: close the
       // dynamic spellings (`import("../state/x")`, `require("../state/x")`).
       // This replaces the options of the block above for these files, so the
-      // stderr selectors are named again.
+      // stream selectors are named again.
       "no-restricted-syntax": [
         "error",
-        ...STDERR_SELECTORS,
+        ...STREAM_SELECTORS,
         {
           selector:
             "ImportExpression[source.type='Literal'][source.value=/(^|\\/)state(\\/|$)/]",

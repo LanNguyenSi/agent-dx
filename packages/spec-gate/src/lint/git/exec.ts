@@ -16,7 +16,12 @@ import {
   defaultGitTimeoutMs,
 } from "../../git/timeout.js";
 import { isRepoPath } from "../../git/repo-path.js";
-import { maskUnsafe, shownText } from "../../token-variable.js";
+import {
+  holdsToken,
+  maskUnsafe,
+  readToken,
+  TOKEN_VARIABLE,
+} from "../../token-variable.js";
 import {
   MAX_OUTPUT_BYTES,
   ProcessFailure,
@@ -131,16 +136,18 @@ export type IgnoreVerdict =
 
 const IGNORE_TEXT_MAX = 200;
 
+/** What stands for a field of an ignore rule that holds the token. */
+const IGNORE_TEXT_WITHHELD = `(withheld: it holds ${TOKEN_VARIABLE})`;
+
 /**
  * A field of an ignore rule for a message. One that holds the token of the
- * environment is replaced by fixed words (see `shownText`), and it is asked
+ * environment (see `holdsToken`) is replaced by fixed words, and it is asked
  * about the text as git wrote it, before anything changes it. Otherwise
  * control, format and separator characters become `?` and the length is
  * capped.
  */
 function shownField(text: string): string {
-  const shown = shownText(text);
-  if (shown !== text) return shown;
+  if (holdsToken(text, readToken(process.env))) return IGNORE_TEXT_WITHHELD;
   const clean = maskUnsafe(text);
   return clean.length > IGNORE_TEXT_MAX
     ? `${clean.slice(0, IGNORE_TEXT_MAX)}...`

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   parseBindingsLog,
   serializeNextBind,
@@ -520,34 +520,6 @@ describe("the bindings-log rule", { timeout: 60_000 }, () => {
     });
     if (!result.ok) throw new Error(result.message);
     expect(ofLogRule(result.report).map((f) => f.code)).toContain("spec-moved");
-  });
-
-  it("a directory of the diff base that holds the token is withheld", async () => {
-    const { repo } = await proposedRepo();
-    await repo.sh("mv", "specs/s1", "specs/madeUpToken0123");
-    await commitSpec(repo, "the directory holds the token");
-    const merged = await repo.head();
-    await repo.setRef(REMOTE_MAIN, merged);
-    await repo.checkout("move", merged);
-    await repo.sh("mv", "specs/madeUpToken0123", "specs/s2");
-    await repo.sh("rm", "-q", "-f", "specs/s2/bindings.log");
-    await commitSpec(repo, "move and drop the log");
-    vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
-    try {
-      const result = lintSpecDir(path.join(repo.dir, "specs", "s2"), {
-        git: { repo: repo.dir, defaultRef: REMOTE_MAIN },
-      });
-      if (!result.ok) throw new Error(result.message);
-      for (const code of ["spec-moved", "log-removed"]) {
-        const found = ofLogRule(result.report).find((f) => f.code === code);
-        expect(found?.message, code).toContain(
-          "at (withheld: it holds GITHUB_TOKEN)",
-        );
-        expect(found?.message, code).not.toContain("madeUpToken");
-      }
-    } finally {
-      vi.unstubAllEnvs();
-    }
   });
 
   it("a merged log that is not UTF-8 is never extended", async () => {

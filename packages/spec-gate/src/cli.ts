@@ -44,24 +44,45 @@ import {
   checkSlicerReturn,
   exportSpecDir,
 } from "./exporters/index.js";
-import { shownText } from "./token-variable.js";
+import { shownJsonValue, shownLines, shownText } from "./token-variable.js";
+
+// Everything this program writes to a stream goes through one of the four
+// writers below, and no other code of `src` writes to one (the lint refuses
+// it, see eslint.config.mjs). They are where the token of GITHUB_TOKEN is
+// withheld, so the code behind them works on real paths and names.
 
 /**
  * The one way a message reaches stderr, the parser's own errors included:
  * text from a repository is in many of them, and no control or format
- * character of it, newline and tab aside, is written as itself.
+ * character of it, newline and tab aside, is written as itself. A line that
+ * holds the token is withheld (see `shownLines`).
  */
 function writeErr(text: string): void {
-  // eslint-disable-next-line no-restricted-syntax -- the one writer
-  process.stderr.write(escapeMessage(text));
+  // eslint-disable-next-line no-restricted-syntax -- the stderr writer
+  process.stderr.write(escapeMessage(shownLines(text)));
 }
 
 /**
- * The same for a text line on stdout. The `export` briefing is data and is
- * not written through this.
+ * Data the operator asked to print, written as it is: the `export` briefing,
+ * which withholds the paths it puts in itself, and the listing of
+ * `source-lines`. Every other output takes one of the other writers.
  */
+function writeData(text: string): void {
+  // eslint-disable-next-line no-restricted-syntax -- the stdout writer
+  process.stdout.write(text);
+}
+
+/** As `writeErr`, for a text on stdout. */
 function writeText(text: string): void {
-  process.stdout.write(escapeMessage(text));
+  writeData(escapeMessage(shownLines(text)));
+}
+
+/**
+ * One JSON report line: each field is withheld by itself before the report is
+ * serialised (see `shownJsonValue`).
+ */
+function writeReport(report: object): void {
+  writeData(reportLine(report, shownJsonValue));
 }
 
 const program = new Command();
@@ -80,6 +101,7 @@ program
   .configureOutput({
     outputError: (text, write) => write(maskOptionValues(text)),
     writeErr,
+    writeOut: writeText,
   })
   .allowExcessArguments(false);
 
@@ -212,12 +234,13 @@ intake
           raw: opts.raw,
           check: opts.check,
         });
-        if (run.stdout !== "") process.stdout.write(`${run.stdout}\n`);
+        if (run.stdout !== "") writeReport(JSON.parse(run.stdout) as object);
         process.exitCode = run.exitCode;
       } catch (err) {
         if (!(err instanceof IntakeError)) throw err;
         // A message of this verb names the source, the repository and the
-        // attachments as they were given; the code stays, the rest is asked.
+        // attachments as they were given. The rest is asked here and not left
+        // to the writer, which would withhold the code with it.
         const detail = err.message.slice(err.code.length + 2);
         writeErr(`spec-gate: ${err.code}: ${shownText(detail)}\n`);
         process.exitCode = 2;
@@ -366,14 +389,14 @@ program
       try {
         if (options.probeCommands === undefined) {
           const digest = computeSpecDigest(specDir, { repo: options.repo });
-          process.stdout.write(`${digest}\n`);
+          writeText(`${digest}\n`);
           return;
         }
         const run = computeProbeDigest(specDir, {
           ...(options.repo !== undefined ? { repo: options.repo } : {}),
           probeCommands: options.probeCommands,
         });
-        process.stdout.write(`${run.digest}\n`);
+        writeText(`${run.digest}\n`);
         writeErr(probeStamp("digest", run.probe));
       } catch (err) {
         if (!(err instanceof DigestError)) throw err;
@@ -396,7 +419,7 @@ program
   .action((specDir: string) => {
     const result = runTriage(specDir);
     if (result.ok) {
-      process.stdout.write(reportLine(result.report));
+      writeReport(result.report);
       return;
     }
     writeErr(`${result.message}\n`);
@@ -499,7 +522,7 @@ program
       if (result.probe !== undefined) {
         writeErr(probeStamp("lint", result.probe));
       }
-      process.stdout.write(reportLine(result.report));
+      writeReport(result.report);
       process.exitCode = result.report.ok ? 0 : 1;
     },
   );
@@ -592,7 +615,7 @@ program
         return;
       }
       if (result.kind === "findings") {
-        process.stdout.write(reportLine(result.report));
+        writeReport(result.report);
         process.exitCode = 1;
         return;
       }
@@ -695,7 +718,7 @@ program
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(reportLine(result.report));
+    writeReport(result.report);
     process.exitCode = result.report.ok ? 0 : 1;
   });
 
@@ -775,7 +798,7 @@ program
         if (!outcome.ok) {
           throw new ExportError(outcome.code, outcome.message);
         }
-        process.stdout.write(outcome.text);
+        writeData(outcome.text);
       } catch (err) {
         if (!(err instanceof ExportError)) throw err;
         writeErr(`spec-gate: export: ${err.code}: ${err.message}\n`);
@@ -826,7 +849,7 @@ program
         return;
       }
     }
-    process.stdout.write(reportLine(result.report));
+    writeReport(result.report);
     process.exitCode = open ? 1 : 0;
   });
 
@@ -972,7 +995,7 @@ program
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(reportLine(result.report));
+    writeReport(result.report);
     process.exitCode = 0;
   });
 
@@ -1007,7 +1030,7 @@ program
       process.exitCode = 2;
       return;
     }
-    process.stdout.write(
+    writeData(
       opts.json === true
         ? sourceLinesJson(result.report)
         : sourceLinesText(result.report),
@@ -1106,7 +1129,7 @@ program
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(reportLine(result.report));
+      writeReport(result.report);
       // The closing check is not gated on an approval; a repository that
       // switched the approval off is told so beside the report.
       const notice = closureNotice(result.report);
@@ -1180,7 +1203,7 @@ program
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(reportLine(result.report));
+      writeReport(result.report);
       process.exitCode = result.report.hits.length > 0 ? 1 : 0;
     },
   );
@@ -1240,7 +1263,7 @@ program
         process.exitCode = 2;
         return;
       }
-      process.stdout.write(reportLine(result.plan));
+      writeReport(result.plan);
       process.exitCode = result.plan.blocked.length > 0 ? 1 : 0;
     },
   );
@@ -1321,7 +1344,7 @@ program
         },
         process.env,
       );
-      if (run.stdout !== "") process.stdout.write(run.stdout);
+      if (run.stdout !== "") writeReport(JSON.parse(run.stdout) as object);
       if (run.stderr !== "") writeErr(run.stderr);
       process.exitCode = run.exitCode;
     },
@@ -1382,7 +1405,7 @@ program
         },
         process.env,
       );
-      if (run.stdout !== "") process.stdout.write(run.stdout);
+      if (run.stdout !== "") writeReport(JSON.parse(run.stdout) as object);
       if (run.stderr !== "") writeErr(run.stderr);
       process.exitCode = run.exitCode;
     },
@@ -1471,7 +1494,7 @@ program
         },
         process.env,
       );
-      if (run.stdout !== "") process.stdout.write(run.stdout);
+      if (run.stdout !== "") writeReport(JSON.parse(run.stdout) as object);
       if (run.stderr !== "") writeErr(run.stderr);
       process.exitCode = run.exitCode;
     },
@@ -1493,7 +1516,8 @@ try {
     // An unexpected exception is never silent: name it, then exit 2.
     const text =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
-    writeErr(`spec-gate: unexpected error: ${shownText(text)}\n`);
+    // Asked here as well, so that the lead of the first line stays.
+    writeErr(`spec-gate: unexpected error: ${shownLines(text)}\n`);
     process.exitCode = 2;
   }
 }

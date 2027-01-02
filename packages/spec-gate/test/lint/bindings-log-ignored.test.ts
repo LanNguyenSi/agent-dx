@@ -192,28 +192,6 @@ describe(
       });
     }
 
-    it("a log path that holds the token is withheld", async () => {
-      const repo = await untrackedLog();
-      fs.renameSync(
-        path.join(repo.dir, "specs", "s1"),
-        path.join(repo.dir, "specs", "madeUpToken0123"),
-      );
-      await repo.commit({ ".gitignore": "*.log\n" }, "ignore");
-      vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
-      const result = lintSpecDir(
-        path.join(repo.dir, "specs", "madeUpToken0123"),
-        { final: true, git: { repo: repo.dir, defaultRef: REMOTE_MAIN } },
-      );
-      if (!result.ok) throw new Error(result.message);
-      const finding = ofLogRule(result.report).find(
-        (f) => f.code === "log-ignored",
-      );
-      expect(finding?.message).toContain(
-        "(withheld: it holds GITHUB_TOKEN) is not tracked",
-      );
-      expect(finding?.message).not.toContain("madeUpToken");
-    });
-
     it("without a token in the environment a non-ASCII excludes path is shown unquoted", async () => {
       const repo = await untrackedLog();
       const file = path.join(path.dirname(globalIgnore()), "ausschl\u00fcsse");
