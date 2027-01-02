@@ -615,6 +615,23 @@ it("--check on an unchanged file exits 0 with status ok and does not fetch", asy
   });
 });
 
+// The report of the check reaches the writer as serialised text.
+it("--check withholds a field of its report that holds the token", async () => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const args = ["intake", "file", ticket, "--id", "sg-held-check"];
+  expect((await runCli(args, fx.repo)).code).toBe(0);
+  const run = await runCli([...args, "--check"], fx.repo, {
+    ...process.env,
+    GITHUB_TOKEN: "status",
+  });
+  expect([run.code, run.stderr]).toEqual([0, ""]);
+  expect(JSON.parse(run.stdout)).toEqual({
+    "(withheld: it holds GITHUB_TOKEN)": "ok",
+    gate_version: GATE_VERSION,
+  });
+});
+
 it("--check after a changed file exits 1 and names the changed, added and removed line ids", async () => {
   const fx = await makeFixture();
   writeTicket(fx.repo, "alpha\nbravo\n");
@@ -1494,6 +1511,88 @@ it("a branch that cannot be fetched is a fetch-failed error and writes nothing",
   expect(run.stderr).toContain("fetch-failed");
   expect(await refSnapshot(fx.repo)).toBe(before);
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
+});
+
+/** What a case does to the fixture; the arguments after the ticket and the id. */
+// The base no-unused-vars rule reads the names in a signature as variables.
+// eslint-disable-next-line no-unused-vars
+type Withheld = (fx: Fixture) => Promise<string[]>;
+
+const TOKEN = "madeUpToken0123";
+const HELD = "(withheld: it holds GITHUB_TOKEN)";
+
+const renamedRemote = async (fx: Fixture): Promise<string[]> => {
+  await git(fx.repo, "remote", "rename", "origin", TOKEN);
+  return ["--remote", TOKEN];
+};
+
+// A message of this verb that holds the token keeps its code and gives way
+// after it: a name of a remote, a branch or a directory, and a path.
+it.each<[string, Withheld, string]>([
+  [
+    "a remote that is not configured",
+    async () => ["--remote", TOKEN],
+    "no-remote",
+  ],
+  [
+    "a remote that cannot be read",
+    async (fx) => {
+      await git(fx.repo, "remote", "add", TOKEN, path.join(fx.root, "gone"));
+      return ["--remote", TOKEN];
+    },
+    "no-remote",
+  ],
+  [
+    "a remote that names no default branch",
+    async (fx) => {
+      fs.writeFileSync(
+        path.join(fx.remote, "HEAD"),
+        "ref: refs/heads/nothing\n",
+      );
+      return renamedRemote(fx);
+    },
+    "no-default-branch",
+  ],
+  [
+    "a remote whose HEAD names no branch",
+    async (fx) => {
+      await git(fx.remote, "update-ref", "refs/tags/trunk", fx.remoteHead);
+      fs.writeFileSync(path.join(fx.remote, "HEAD"), "ref: refs/tags/trunk\n");
+      return renamedRemote(fx);
+    },
+    "bad-default-branch",
+  ],
+  [
+    "a branch and a remote of a failed fetch",
+    async (fx) => [...(await renamedRemote(fx)), "--branch", TOKEN],
+    "fetch-failed",
+  ],
+  [
+    "a --repo directory that is no work tree",
+    async (fx) => {
+      const dir = path.join(fx.root, TOKEN);
+      fs.mkdirSync(dir);
+      return ["--repo", dir];
+    },
+    "repo-invalid",
+  ],
+  [
+    "an attachment path",
+    async () => ["--attach", `${TOKEN}.png`],
+    "attachment-missing",
+  ],
+])("intake file withholds the token in %s", async (_name, prepare, code) => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const args = await prepare(fx);
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-held", ...args],
+    fx.repo,
+    { ...process.env, GITHUB_TOKEN: TOKEN },
+  );
+  expect(run.code).toBe(2);
+  expect(run.stderr).toBe(`spec-gate: ${code}: ${HELD}\n`);
+  expect(run.stderr + run.stdout).not.toContain(TOKEN);
 });
 
 it("a GIT_DIR of the caller does not redirect base_commit", async () => {

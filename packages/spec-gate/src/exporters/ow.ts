@@ -7,6 +7,7 @@
  */
 import { stringify } from "yaml";
 import { formatQualifiedId, type TestPlanRow } from "../formats/index.js";
+import { shownText } from "../token-variable.js";
 import { ExportError } from "./errors.js";
 import type { MergedInputs } from "./merged.js";
 import {
@@ -110,7 +111,21 @@ export function buildOwExport(inputs: MergedInputs, digest: string): string {
     forbiddenSpecFile(specMdRel),
     forbiddenSpecFile(testplanRel),
   ];
-  const forbiddenChanges = sortedUnique(forbidden.map((entry) => entry.text));
+  // The briefing is not checked when it is written, as it is the text of the
+  // spec: the paths export itself puts into it are withheld here when they
+  // hold the token. Every comparison above and below is of the real paths.
+  const own = new Set([
+    specMdRel,
+    testplanRel,
+    `${specRel}/bindings.yaml`,
+    `${specRel}/bindings.log`,
+    `${specRel}/evidence/`,
+  ]);
+  const printed = (paths: string[]): string[] =>
+    paths.map((p) => (own.has(p) ? shownText(p) : p));
+  const forbiddenChanges = printed(
+    sortedUnique(forbidden.map((entry) => entry.text)),
+  );
   assertBindingPaths(Object.entries(bindings));
   const testPaths: string[] = [];
   for (const binding of Object.values(bindings)) {
@@ -118,7 +133,7 @@ export function buildOwExport(inputs: MergedInputs, digest: string): string {
     testPaths.push(...binding.fixtures);
   }
   const doc = {
-    spec_ref: `${specRel}@${commit}`,
+    spec_ref: `${shownText(specRel)}@${commit}`,
     digest,
     goal: spec.goal.text,
     acceptance_criteria: [
@@ -137,18 +152,20 @@ export function buildOwExport(inputs: MergedInputs, digest: string): string {
         .map((line) => `${formatQualifiedId(specId, line.id)}: ${line.text}`),
       QUALIFIED_ID_CONSTRAINT,
     ],
-    relevant_docs: [specMdRel, testplanRel],
+    relevant_docs: printed([specMdRel, testplanRel]),
     // A binding is data an implementation workflow may edit, so it is not
     // trusted to keep the hint clean: a candidate that an entry of
     // `forbidden_changes` covers never belongs in the list of changes the
     // spec allows, neither by naming a forbidden path nor by lying below
     // one or below a directory a Non-goal glob matches.
-    allowed_changes_hint: sortedUnique([
-      ...testPaths,
-      `${specRel}/bindings.yaml`,
-      `${specRel}/bindings.log`,
-      `${specRel}/evidence/`,
-    ]).filter((candidate) => !isDroppedHintPath(candidate, forbidden)),
+    allowed_changes_hint: printed(
+      sortedUnique([
+        ...testPaths,
+        `${specRel}/bindings.yaml`,
+        `${specRel}/bindings.log`,
+        `${specRel}/evidence/`,
+      ]).filter((candidate) => !isDroppedHintPath(candidate, forbidden)),
+    ),
   };
   return stringify(doc, {
     lineWidth: 0,

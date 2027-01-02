@@ -437,6 +437,38 @@ describe("spec-gate questions, answer and status", () => {
       expect(JSON.parse(status.stdout)).toMatchObject({ questions: null });
     });
 
+    // A write to stdout that throws stands for any exception no verb catches.
+    it.each([
+      [
+        "a text that holds the token is withheld",
+        "failed near madeUpToken0123",
+        "spec-gate: unexpected error: (withheld: it holds GITHUB_TOKEN)\n",
+      ],
+      [
+        "a text without it is shown with its stack",
+        "failed near the end",
+        "spec-gate: unexpected error: Error: failed near the end\n    at ",
+      ],
+    ])("the last catch: %s", async (_name, thrown, shown) => {
+      const dir = specHome([], []);
+      const preload =
+        "data:text/javascript,process.stdout.write=()=>{throw new Error(process.env.THROWN)}";
+      const run = await runBounded(
+        process.execPath,
+        ["--import", preload, cliPath, "questions", dir],
+        {
+          env: {
+            ...process.env,
+            GITHUB_TOKEN: "madeUpToken0123",
+            THROWN: thrown,
+          },
+        },
+      );
+      expect(run.code).toBe(2);
+      expect(run.stderr).toContain(shown);
+      expect(run.stderr).not.toContain("madeUpToken");
+    });
+
     it("exits 2 on a directory that is not one", async () => {
       const run = await runCli(["questions", path.join(scratch(), "nope")]);
       expect(run.code).toBe(2);
@@ -1753,6 +1785,22 @@ describe("spec-gate approve-check --merged", { timeout: 60_000 }, () => {
     for (const condition of [1, 2, 7, 8] as const) {
       expect(cond(report, condition).code).toBe("host-failed");
     }
+  });
+
+  it("a report that would hold the token is refused as a whole: exit 2, no report", async () => {
+    // The stub's token is the directory of a spec the pull request removes.
+    const s = await build({
+      merged: { [`${TOKEN}/spec.md`]: otherSpec("token-spec") },
+    });
+    await s.repo.commit({ [`${TOKEN}/spec.md`]: null }, "remove");
+    const m = keepLanded(await land(s, "squash"));
+    hostOf(m, m.merge);
+    const result = await run(m, ["--merged"]);
+    expect([result.code, result.stdout, result.stderr]).toEqual([
+      2,
+      "",
+      "spec-gate: approve-check: an output held the token and was withheld; nothing is reported\n",
+    ]);
   });
 
   it("--merged takes no value: a value after it is an argument the verb does not know, exit 2", async () => {

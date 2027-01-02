@@ -22,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skill and the role say that the briefing of a probe run names the run and its
   command file.
 
+### Security
+
+- What the command line writes to stdout and stderr no longer shows the value
+  of `GITHUB_TOKEN`. Paths, refs and names taken from git or the file system
+  could print it in messages and reports of most verbs. The token is now
+  withheld where the output is written: the line of a message that holds it,
+  the whole message when it spans a line break, and each string and key of a
+  JSON report that holds it, shown as `(withheld: it holds GITHUB_TOKEN)`.
+  `export` withholds the paths it puts into a briefing. The whole stderr of
+  git is searched before a line of it is chosen, so a token with a line break
+  inside is found; a local git call of `intake` keeps and searches the first
+  8 KiB only. Exit codes, counts and comparisons are unchanged.
+
 ## [0.13.1] - 2027-01-02
 
 ### Security

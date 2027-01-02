@@ -843,6 +843,29 @@ describe("the one line a message carries of git's stderr", () => {
     expect(message).not.toContain("madeUpTok");
   });
 
+  // A token with a line break inside is in no single line of the child, so
+  // the whole stderr is searched before a line is chosen.
+  it.each([
+    [
+      "the line that would be shown is part of the token",
+      "fatal: the credential madeUp\nToken0123 was refused\n",
+    ],
+    [
+      "the token stands in other lines than the one that would be shown",
+      "fatal: the real reason\nremote: madeUp\nToken0123\n",
+    ],
+    [
+      "the token crosses the bound of the bytes a line is taken from",
+      `${cutInside("fatal: the credential madeUp\n")}Token0123 was refused\n`,
+    ],
+  ])(
+    "a token with a line break inside withholds the text: %s",
+    (_name, written) => {
+      process.env["GITHUB_TOKEN"] = "madeUp\nToken0123";
+      expect(digestReason(written)).toContain("(no top level)");
+    },
+  );
+
   // The same line where the runner reports the call itself as the failure: the
   // clause is there when the child said something and absent when it did not,
   // so a call that fails in silence reads exactly as it did before.

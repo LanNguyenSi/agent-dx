@@ -775,6 +775,38 @@ describe(
       },
     );
 
+    // The ranges of a merge are compared on the real paths: two paths that a
+    // message may not show are still two.
+    it("two removed specs and two settings files in two commits, all named with the token: conditions 7 and 8 count two of each", async () => {
+      const token = "madeUpToken0123";
+      const s = await build({
+        merged: {
+          [`${token}-a/spec.md`]: otherSpec("spec-a"),
+          [`${token}-b/spec.md`]: otherSpec("spec-b"),
+        },
+      });
+      for (const x of ["a", "b"]) {
+        await s.repo.commit(
+          {
+            [`${token}-${x}/spec.md`]: null,
+            [`.spec-gate/${token}-${x}`]: "x\n",
+          },
+          `remove ${x}`,
+        );
+      }
+      const m = await land(s, "rebase");
+      vi.stubEnv("GITHUB_TOKEN", token);
+      try {
+        const report = await checkLanded(m);
+        expect(cond(report, 7).message).toContain("2 paths under .spec-gate/");
+        expect(cond(report, 8).message).toContain(
+          "the repository check reports 2 findings: ",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("a squash of a head that names its own approver: not approved, by both ranges", async () => {
       const s = await build();
       await s.repo.commit(

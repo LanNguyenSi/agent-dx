@@ -145,6 +145,9 @@ git inputs, and every optional file that an error rule needs, such as
 `path`, `rule`, `id` (none first) and `message`; strings compare by UTF-16 code
 unit. Usage errors go to stderr as text, never into the report.
 
+Neither the report nor a usage error shows the value of `GITHUB_TOKEN`: see
+[commands.md](commands.md#no-output-shows-the-token).
+
 ## Exit codes
 
 | Code | Meaning |

@@ -116,9 +116,10 @@ never shown; it can be the output of another program. The line is taken from
 the complete lines in the first 8 KiB of stderr, at most 400 characters of it
 are shown (three dots mark a cut), and control characters and format marks
 become `?`. It is shown as git wrote it or not at all: it is withheld whole
-when it holds `GITHUB_TOKEN` (as it is, as a JSON text holds it, or with
-control characters and format marks read as `?`; asked about the line as git
-wrote it, before the mask and the cut), an `@` (one `git@` that is the user of an ssh
+when the stderr holds `GITHUB_TOKEN` anywhere (as it is, as a JSON text holds
+it, or with control characters and format marks read as `?`; asked about the
+whole text as git wrote it, before a line is chosen, masked or cut, so that a
+token with a line break inside is found), when it holds an `@` (one `git@` that is the user of an ssh
 remote, in a line with no other URL, does not count), or `://` together with a
 `?` or a `#`. With no line to show, the message says what it said before.
 
@@ -171,6 +172,39 @@ field that holds it is replaced by `(withheld: it holds GITHUB_TOKEN)`.
 Otherwise control characters and format marks become `?` and the field is cut
 after 200 characters (three dots mark the cut). An empty or unset token
 withholds nothing.
+
+## No output shows the token
+
+What spec-gate writes to stdout and stderr does not show the value of
+`GITHUB_TOKEN`, apart from the text you asked to print (the last point below).
+All of it leaves through the writers of the command line, which look for the
+token as it is, as a JSON text holds it, and with control characters and format
+marks read as `?`. An unset or empty variable withholds nothing; any other
+value, however short, is looked for.
+
+- In a message, a line that holds the token is replaced as a whole, its opening
+  words included, by `(withheld: it holds GITHUB_TOKEN)`, and every other line
+  stays. The message is replaced as a whole when the token spans a line break.
+  An error of `intake file` keeps its code in front of these words, and an
+  unexpected error keeps its opening words.
+- In a JSON report, each string and each key is checked by itself before the
+  report is serialised, and one that holds the token is replaced by the same
+  words. The line stays valid JSON.
+- Only the output changes. Rules, reports and comparisons work on the real
+  paths and names, so findings, counts and exit codes are what they are
+  without the token in them. Where a verb refuses its whole output because it
+  holds the token, it still does.
+- Text you asked to print stays as it is: the briefing of `export` and the
+  listing of `source-lines` are the text of your files. A path `export` itself
+  puts into the briefing is withheld.
+
+Not covered: the token in another encoding (git writes some control characters
+of a path as octal escapes), the output of other programs, and one limit of the
+local git calls of `intake`, which are asynchronous and keep only the first
+8 KiB of stderr: a token with a line break inside that crosses that bound is
+not found, and the part in front of the bound can be shown. This section is
+about the two streams; what holds for a file spec-gate writes is said where the
+file is described.
 
 ## Integration branch other than main
 
