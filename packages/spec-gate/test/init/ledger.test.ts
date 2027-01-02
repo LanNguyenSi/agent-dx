@@ -277,20 +277,16 @@ describe("the generator script", { timeout: 120_000 }, () => {
       expect(r.code).toBe(0);
     });
     it("passes when the last entry is below the package version", async () => {
-      // a version above the newest entry that is below the package version,
-      // so the order still holds
-      const [major, minor, patch] = shipped()
+      // the newest shipped version below the package version: `relabelled`
+      // drops the entry that holds it, so the order still holds
+      const below = shipped()
         .entries.filter((e) => compareVersions(e.version, pkgVersion) < 0)
-        .at(-1)!
-        .version.split(".")
-        .map(Number);
-      const between = `${major}.${minor}.${patch! + 1}`;
-      expect(compareVersions(between, pkgVersion)).toBeLessThan(0);
+        .at(-1)!.version;
       const r = await run([
         "--check",
         "--release",
         "--file",
-        relabelled(between),
+        relabelled(below),
       ]);
       expect(r.code).toBe(0);
     });
