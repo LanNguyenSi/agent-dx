@@ -1204,12 +1204,40 @@ describe("the cold-reader duties", () => {
     }
   });
 
-  it("step [6] names the probe cold read, its archive name and the flag on digest and the final lint, and the role names it on digest", () => {
-    const step = (
-      read(SKILL)
-        .split(/^### /m)
-        .find((p) => p.startsWith("[6]")) ?? ""
-    ).replace(/\s+/g, " ");
+  it("the skill and the role say what a probe run reads, names, saves and where it ends", () => {
+    const skillStep = (n: string) =>
+      (
+        read(SKILL)
+          .split(/^### /m)
+          .find((p) => p.startsWith(`[${n}]`)) ?? ""
+      ).replace(/\s+/g, " ");
+    const step = skillStep("6");
+    expect(skillStep("3")).toContain(
+      "Outside a probe run, which passes `--probe-commands <file>` (step [6]), a greenfield spec cannot pass the final lint or the digest under this spec id",
+    );
+    expect(skillStep("3")).toContain(
+      "A team that wants the spec tried against the drafted command set first goes on with a probe run (step [6]).",
+    );
+    expect(step).toContain(
+      "It is for a command set that is not committed yet: `<file>` is that set, such as the draft the translator writes to `drafts/commands.yaml` of the spec directory.",
+    );
+    expect(step).toContain(
+      "A probe run ends after the final lint of item 7: it produces no evidence and is not proposed, and `propose` refuses with `probe-artefact-present` while `review/coldread.probe.md` exists.",
+    );
+    for (const text of [read(roleFile("cold-reader")), read(ROLES_DOC)]) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "`review/history/coldread.r<n>.md`. In the delta step of a probe run, and only there,",
+      );
+    }
+    const named =
+      "briefing of a probe run also names the probe run and its command file; this is not author context.";
+    expect(step).toContain(named);
+    expect(
+      (section(read(roleFile("cold-reader")), "Independence") ?? "").replace(
+        /\s+/g,
+        " ",
+      ),
+    ).toContain(named);
     expect(step).toContain(
       "In a probe run `spec-gate coldread archive --probe` moves `review/coldread.probe.md` to `review/history/coldread.probe.r<n>.md`.",
     );

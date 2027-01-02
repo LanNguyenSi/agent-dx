@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `review/coldread.probe.md`, archives it as `review/history/coldread.probe.r<n>.md`
   and passes the flag to the final lint as well, and the digest command in the
   skill and in the role says that a probe run passes `--probe-commands <file>`.
+  Step [6] also says which file that is, and that a probe run ends after the
+  final lint without evidence and without `propose`; step [3] points there. The
+  skill and the role say that the briefing of a probe run names the run and its
+  command file.
 
 ## [0.13.1] - 2027-01-02
 

@@ -238,13 +238,14 @@ verbatim; the file format is in [formats.md](formats.md) and the rules that
 read it in [lint.md](lint.md). The cold-reader does not open
 `specs/<id>/discovery.md` or `specs/<id>/drafts/`.
 
+A probe run passes the flag `--probe-commands <file>` to `digest` and to
+`lint`, which then read the command set from that file of the work tree
+instead of from `.spec-gate/commands.yaml` at `commands_ref`.
+
 Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`,
 `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and
 `source/`, and in the delta step also `review/coldread.md` and
-`review/history/coldread.r<n>.md`. A probe run passes the flag
-`--probe-commands <file>` to `digest` and to `lint`, which then read the
-command set from that file of the work tree instead of from
-`.spec-gate/commands.yaml` at `commands_ref`. In the delta step of a probe run, and only
+`review/history/coldread.r<n>.md`. In the delta step of a probe run, and only
 there, it opens `review/coldread.probe.md` and
 `review/history/coldread.probe.r<n>.md` in place of those two. Every other file
 of a spec directory is closed to it, `acks.yaml`, `evidence/` and
