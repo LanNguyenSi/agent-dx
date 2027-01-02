@@ -1186,6 +1186,7 @@ describe("the cold-reader duties", () => {
     "Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and `source/`, and in the delta step also `review/coldread.md` and `review/history/coldread.r<n>.md`.",
     "Every other file of a spec directory is closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in the directory of another spec; a source directory that shares a name with one of these, such as `src/evidence/`, is not closed.",
     "In the delta step of a probe run, and only there, it opens `review/coldread.probe.md` and `review/history/coldread.probe.r<n>.md` in place of those two.",
+    "A probe run passes the flag `--probe-commands <file>` to `digest` and to `lint`, which then read the command set from that file of the work tree instead of from `.spec-gate/commands.yaml` at `commands_ref`.",
     "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
     "Such a search leaves out every closed file, `review/`, `discovery.md` and `drafts/` of a spec directory among them.",
     "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
@@ -1201,6 +1202,57 @@ describe("the cold-reader duties", () => {
     ]) {
       expect(text.replace(/\s+/g, " ")).toContain(sentence);
     }
+  });
+
+  it("the skill and the role say what a probe run reads, names, saves and where it ends", () => {
+    const skillStep = (n: string) =>
+      (
+        read(SKILL)
+          .split(/^### /m)
+          .find((p) => p.startsWith(`[${n}]`)) ?? ""
+      ).replace(/\s+/g, " ");
+    const step = skillStep("6");
+    expect(skillStep("3")).toContain(
+      "Outside a probe run, which passes `--probe-commands <file>` (step [6]), a greenfield spec cannot pass the final lint or the digest under this spec id",
+    );
+    expect(skillStep("3")).toContain(
+      "A team that wants the spec tried against the drafted command set first goes on with a probe run (step [6]).",
+    );
+    expect(step).toContain(
+      "It is for a command set that is not committed yet: `<file>` is that set, such as the draft the translator writes to `drafts/commands.yaml` of the spec directory.",
+    );
+    expect(step).toContain(
+      "A probe run ends after the final lint of item 7: it produces no evidence and is not proposed, and `propose` refuses with `probe-artefact-present` while `review/coldread.probe.md` exists.",
+    );
+    for (const text of [read(roleFile("cold-reader")), read(ROLES_DOC)]) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "`review/history/coldread.r<n>.md`. In the delta step of a probe run, and only there,",
+      );
+    }
+    const named =
+      "briefing of a probe run also names the probe run and its command file; this is not author context.";
+    expect(step).toContain(named);
+    expect(
+      (section(read(roleFile("cold-reader")), "Independence") ?? "").replace(
+        /\s+/g,
+        " ",
+      ),
+    ).toContain(named);
+    expect(step).toContain(
+      "In a probe run `spec-gate coldread archive --probe` moves `review/coldread.probe.md` to `review/history/coldread.probe.r<n>.md`.",
+    );
+    expect(step).toContain(
+      "In a probe run the main agent saves it as `<spec-dir>/review/coldread.probe.md` instead.",
+    );
+    expect(step).toContain(
+      "A probe run passes `--probe-commands <file>` to this `digest` call.",
+    );
+    expect(step).toContain(
+      "A probe run passes `--probe-commands <file>` to this final lint as well.",
+    );
+    expect(read(roleFile("cold-reader")).replace(/\s+/g, " ")).toContain(
+      "A probe run passes `--probe-commands <file>` to this call.",
+    );
   });
 
   it("the formats doc names a blind read that took in a closed file beside the author's context", () => {

@@ -101,12 +101,14 @@ test-plan row, plus the greenfield default and its `static` row when the
 greenfield rule applies. After the questions are answered it runs once more and turns
 each answer into a decision line.
 
-A greenfield spec cannot pass the final lint or the digest under this spec id,
+Outside a probe run, which passes `--probe-commands <file>` (step [6]), a
+greenfield spec cannot pass the final lint or the digest under this spec id,
 because `commands_ref` is set once, at intake. When the translator returns
 `blocked` with `greenfield: added`, the run stops here with status `blocked`
-and reports that reason. The deliverable of that run is
-`drafts/commands.yaml`, for a pull request of its own that adds the command
-set. After that pull request merges, the new run starts with a new intake of
+and reports that reason. A team that wants the spec tried against the drafted
+command set first goes on with a probe run (step [6]). The deliverable of that
+run is `drafts/commands.yaml`, for a pull request of its own that adds the
+command set. After that pull request merges, the new run starts with a new intake of
 the same ticket file under a new spec id:
 `spec-gate intake file <path> --id <new-id> --carry-from <old-id>`. The
 command sets a new `commands_ref` and carries the draft spec over by copying
@@ -172,14 +174,28 @@ The light profile has no cold read: skip to the final lint of item 5.
 
 Each round reads blind first and, from round 2, runs a separate delta step.
 
+A probe run passes the flag `--probe-commands <file>` to `digest` and to
+`lint`, which then read the command set from that file of the work tree
+instead of from `.spec-gate/commands.yaml` at `commands_ref`. It is for a
+command set that is not committed yet: `<file>` is that set, such as the draft
+the translator writes to `drafts/commands.yaml` of the spec directory. A probe
+run ends after the final lint of item 7: it produces no evidence and is not
+proposed, and `propose` refuses with `probe-artefact-present` while
+`review/coldread.probe.md` exists.
+
 1. From round 2, archive the previous round before anything else:
    `spec-gate coldread archive <spec-dir>` moves `review/coldread.md` to
    `review/history/coldread.r<n>.md`, `n` being the `round` the file records
    (one more than the highest archive number when it records none), and
-   refuses to replace an archive that exists. The lint, the digest and the
+   refuses to replace an archive that exists. In a probe run
+   `spec-gate coldread archive --probe` moves `review/coldread.probe.md` to
+   `review/history/coldread.probe.r<n>.md`. The lint, the digest and the
    probe-artefact checks never read `review/history/`.
 2. Run `spec-gate digest <spec-dir> --repo <repo>` first. The cold-reader runs
-   it itself, copies its single line into `digest`, and only then reads.
+   it itself, copies its single line into `digest`, and only then reads. A
+   probe run passes `--probe-commands <file>` to this `digest` call. The
+   briefing of a probe run also names the probe run and its command file; this
+   is not author context.
 3. Blind read: the cold-reader reads the spec directory, except
    `discovery.md` and `drafts/`, which are author context it never opens, and
    `review/`, which is excluded from its input so that no earlier finding
@@ -202,9 +218,10 @@ Each round reads blind first and, from round 2, runs a separate delta step.
    and returns the text of `review/coldread.md` in its YAML return. It writes
    no file.
 4. The main agent saves that text verbatim as
-   `<spec-dir>/review/coldread.md`. With subagents and a briefing that held
-   nothing but the spec directory, the file says `independent: true`; run
-   inline by the main agent, it says `independent: false`.
+   `<spec-dir>/review/coldread.md`. In a probe run the main agent saves it as
+   `<spec-dir>/review/coldread.probe.md` instead. With subagents and a briefing
+   that held nothing but the spec directory, the file says `independent: true`;
+   run inline by the main agent, it says `independent: false`.
    `independent: true` also needs a read that kept to the files open to it. A
    blind read that opened a closed file, or whose search or glob took one in,
    records `independent: false` in every case, also when nothing from that
@@ -239,7 +256,8 @@ Each round reads blind first and, from round 2, runs a separate delta step.
    context, and the blind read gets neither of them, so it can say
    `independent: true`; author notes in its briefing make it `false`.
 7. Run `spec-gate lint <spec-dir> --final --repo <repo> --default-ref <default-ref>`
-   until it reports no error. This final lint comes before `propose`.
+   until it reports no error. This final lint comes before `propose`. A probe
+   run passes `--probe-commands <file>` to this final lint as well.
 
 ### [7] Propose and approval (main agent; host actions)
 

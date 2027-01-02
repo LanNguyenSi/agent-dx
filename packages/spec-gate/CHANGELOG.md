@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The skill, the cold-reader role and the roles doc now explain a probe run at
+  its first use, by naming the flag it passes: `--probe-commands <file>` on
+  `digest` and `lint`, which read the command set from that file of the work
+  tree instead of from `.spec-gate/commands.yaml` at `commands_ref`. Step [6]
+  of the skill says that a probe run saves the read as
+  `review/coldread.probe.md`, archives it as `review/history/coldread.probe.r<n>.md`
+  and passes the flag to the final lint as well, and the digest command in the
+  skill and in the role says that a probe run passes `--probe-commands <file>`.
+  Step [6] also says which file that is, and that a probe run ends after the
+  final lint without evidence and without `propose`; step [3] points there. The
+  skill and the role say that the briefing of a probe run names the run and its
+  command file.
+
 ### Security
 
 - What the command line writes to stdout and stderr no longer shows the value

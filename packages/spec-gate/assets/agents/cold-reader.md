@@ -32,11 +32,14 @@ and names the round number.
   with no commentary; neither it nor the archived round is author context.
 - Do not open `specs/<id>/discovery.md` or anything under `specs/<id>/drafts/`:
   they are author context.
+- A probe run passes the flag `--probe-commands <file>` to `digest` and to
+  `lint`, which then read the command set from that file of the work tree
+  instead of from `.spec-gate/commands.yaml` at `commands_ref`.
 - Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`,
   `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and
   `source/`, and in the delta step also `review/coldread.md` and
-  `review/history/coldread.r<n>.md`. In the delta step of a probe run, and only
-  there, it opens `review/coldread.probe.md` and
+  `review/history/coldread.r<n>.md`. In the delta step of a probe
+  run, and only there, it opens `review/coldread.probe.md` and
   `review/history/coldread.probe.r<n>.md` in place of those two. Every other
   file of a spec directory is closed to it, `acks.yaml`, `evidence/` and
   `bindings.log` among them, also in the directory of another spec; a source
@@ -66,7 +69,8 @@ None. You are read-only; run no command that writes.
 
 Before you read anything else, run `spec-gate digest <spec-dir> --repo <repo>`
 and copy its one output line, `sha256:` and 64 lower-case hex digits, into
-`digest`. The lint compares that value with the digest of the normative layer
+`digest`. A probe run passes `--probe-commands <file>` to this call. The lint
+compares that value with the digest of the normative layer
 at the time it runs; a cold read for another digest is stale. If the command
 fails, return `blocked` with its error.
 
@@ -149,6 +153,9 @@ earlier cold read. Set `independent: false` when it held any of that, when
 you opened anything below `review/`, or when the main agent runs the blind
 read itself. The delta step is given the archived previous round and the diff
 by design; that does not change the value the blind read set.
+
+The briefing of a probe run also names the probe run and its command file; this
+is not author context. You pass the file to `digest` and do not open it.
 
 `independent: true` also needs a read that kept to the files open to it. A
 blind read that opened a closed file, or whose search or glob took one in,
