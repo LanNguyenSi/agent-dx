@@ -45,6 +45,7 @@ import {
   splitSourceLines,
 } from "../formats/index.js";
 import { readHardenedFile } from "../hardened-file.js";
+import type { FileIdentity } from "../hardened-file.js";
 import { withGitTimeoutMs } from "../git/timeout.js";
 import { MAX_FILE_BYTES } from "../lint/files.js";
 import { specsRootAt } from "../lint/git/config.js";
@@ -106,13 +107,17 @@ function attachmentType(filePath: string): string {
 
 /**
  * The bytes of the source: one hardened read, so a link at the name is never
- * followed, and the type, the size and the content come from one descriptor.
- * The name is looked at again only to word a refusal.
+ * followed, and the type, the size and the content come from one descriptor,
+ * whose identity is returned with them. This function looks at the name again
+ * only to word a refusal.
  */
-function readSourceFile(sourcePath: string): Buffer {
+function readSourceFile(sourcePath: string): {
+  bytes: Buffer;
+  identity: FileIdentity;
+} {
   const shown = JSON.stringify(sourcePath);
   const read = readHardenedFile(sourcePath, MAX_FILE_BYTES);
-  if (read.ok) return read.bytes;
+  if (read.ok) return read;
   if (read.reason === "too-large") {
     throw new IntakeError(
       "source-too-large",
@@ -225,13 +230,24 @@ function collectAttachments(paths: readonly string[]): SourceAttachment[] {
  * toplevel, a `--repo` path or the source's directories may run through a
  * link, and a plain comparison would call a file reached through a link an
  * outside one. A file below the repository path whose real directory is
- * outside counts as outside. The file itself is never a link, one above it
- * may be (`readSourceFile` refuses a link at the name only). A climb out of
+ * outside counts as outside. A directory above the file may be a link, the
+ * name itself may not (`readSourceFile` refuses that). A climb out of
  * the repository is the segment `..`, not two leading dots: a file named
  * `..notes.md` inside the repository keeps its name. Error messages still
  * show the path as given; they are not committed.
+ *
+ * The names are resolved again after the read and may lead elsewhere by then.
+ * The resolved path is recorded only while it names the file that was read
+ * (`source`, the identity of that descriptor) and the name given is still no
+ * link; otherwise the name given is recorded, its file name alone. The second
+ * condition covers a link put at the name that leads back to the same file
+ * under another name. No file is opened here.
  */
-function recordedOrigin(sourcePath: string, repoDir: string): string {
+function recordedOrigin(
+  sourcePath: string,
+  repoDir: string,
+  source: FileIdentity,
+): string {
   const abs = path.resolve(sourcePath);
   const name = path.basename(abs);
   let realSource: string;
@@ -239,6 +255,9 @@ function recordedOrigin(sourcePath: string, repoDir: string): string {
   try {
     realSource = fs.realpathSync.native(abs);
     realRepo = fs.realpathSync.native(repoDir);
+    if (fs.lstatSync(abs).isSymbolicLink()) return name;
+    const found = fs.lstatSync(realSource, { bigint: true });
+    if (found.dev !== source.dev || found.ino !== source.ino) return name;
   } catch {
     return name;
   }
@@ -415,7 +434,10 @@ async function runIntakeFile(
     }
   }
   const repoDir = await resolveRepoDir(options.repo, timeoutMs);
-  const bytes = readSourceFile(options.sourcePath);
+  const { bytes, identity } = readSourceFile(options.sourcePath);
+  // Right after the read, so that what happens to the name during the fetch
+  // does not change what is recorded.
+  const origin = recordedOrigin(options.sourcePath, repoDir, identity);
   assertScannableText(bytes, options.sourcePath);
   const text = bytes.toString("utf8");
   const secret = findSecret(text);
@@ -528,7 +550,7 @@ async function runIntakeFile(
 
   const meta: SourceMeta = {
     adapter: "file",
-    origin: recordedOrigin(options.sourcePath, repoDir),
+    origin,
     fetched_at: new Date().toISOString(),
     sha256,
     trust: "untrusted",

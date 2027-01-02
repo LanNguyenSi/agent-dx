@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `answer` command in the translator role and in the open-questions comment
   draft carries `--channel` and `--author`, and the help of `answer` says that
   `--accept-recommended` takes no text.
+- `intake file` records as `origin` the path of the file it read. A source name
+  or a directory above it that is swapped after the read, for a link for one,
+  no longer puts the other place into `meta.json`; the file name given is
+  recorded instead.
 
 ## [0.13.0] - 2027-01-01
 

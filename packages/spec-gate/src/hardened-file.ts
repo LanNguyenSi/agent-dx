@@ -15,7 +15,10 @@
  * looked at before the open, so a link put in place between the two is
  * followed. `O_NONBLOCK` keeps a FIFO from blocking the open. Being a regular
  * file and being at most the given size are decided on the descriptor, before
- * any byte is read, and the bytes are read through that same descriptor.
+ * any byte is read, and the bytes are read through that same descriptor. A
+ * successful read also names the file it read by the device and inode numbers
+ * of that descriptor, so that a caller can tell whether a name still leads to
+ * that file without opening it again.
  * The reader never throws: every outcome is returned, and each caller
  * names it in its own error code and message.
  */
@@ -24,13 +27,19 @@ import fs from "node:fs";
 /** The cap of every reader of the files of a spec directory (over 1 MiB of characters, up to 3 bytes each). */
 export const MAX_SPEC_FILE_BYTES = 4 * 1024 * 1024;
 
+/** Which file a descriptor or a name leads to. Bigint, so that no number is rounded. */
+export interface FileIdentity {
+  dev: bigint;
+  ino: bigint;
+}
+
 /**
  * `missing`: no file at the name. `not-regular`: a link at the name, or a
  * descriptor that is not a regular file. `too-large`: the size on the
  * descriptor is over the limit. `unreadable`: the read could not be made.
  */
 export type HardenedRead =
-  | { ok: true; bytes: Buffer }
+  | { ok: true; bytes: Buffer; identity: FileIdentity }
   | { ok: false; reason: "missing" }
   | { ok: false; reason: "not-regular" }
   | { ok: false; reason: "too-large"; size: number }
@@ -96,6 +105,7 @@ export function readHardenedFile(file: string, maxBytes: number): HardenedRead {
     const opened = fs.fstatSync(fd);
     const refused = refusedByStat(opened, maxBytes);
     if (refused !== null) return refused;
+    const { dev, ino } = fs.fstatSync(fd, { bigint: true });
     // No more than the size that was checked, also when the file grows now.
     const bytes = Buffer.alloc(opened.size);
     let filled = 0;
@@ -104,7 +114,11 @@ export function readHardenedFile(file: string, maxBytes: number): HardenedRead {
       if (n === 0) break;
       filled += n;
     }
-    return { ok: true, bytes: bytes.subarray(0, filled) };
+    return {
+      ok: true,
+      bytes: bytes.subarray(0, filled),
+      identity: { dev, ino },
+    };
   } catch (err) {
     return { ok: false, reason: "unreadable", error: err };
   } finally {

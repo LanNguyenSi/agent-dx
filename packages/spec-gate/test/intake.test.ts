@@ -930,6 +930,8 @@ const originCases: {
   what: string;
   id: string;
   origin: string;
+  /** Set where the case holds on one platform's file system only. */
+  only?: NodeJS.Platform;
   // eslint-disable-next-line no-unused-vars
   run: (fx: Fixture) => Promise<{ args: string[]; cwd: string }>;
 }[] = [
@@ -1035,6 +1037,21 @@ const originCases: {
     },
   },
   {
+    // The default macOS volume finds a name in any letter case.
+    what: "a name typed in another letter case than the file's",
+    id: "sg-origin-case",
+    origin: "docs/ticket.txt",
+    only: "darwin",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "docs"));
+      fs.writeFileSync(path.join(fx.repo, "docs", "ticket.txt"), TICKET);
+      return {
+        args: ["DOCS/Ticket.TXT", "--id", "sg-origin-case"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
     what: "the repository itself reached through a linked directory",
     id: "sg-origin-linked-repo",
     origin: "docs/ticket.txt",
@@ -1057,7 +1074,8 @@ const originCases: {
   },
 ];
 for (const c of originCases) {
-  it(`origin of intake file: ${c.what}`, async () => {
+  const skipped = c.only !== undefined && c.only !== process.platform;
+  it.skipIf(skipped)(`origin of intake file: ${c.what}`, async () => {
     const fx = await makeFixture();
     const { args, cwd } = await c.run(fx);
     const run = await runCli(["intake", "file", ...args], cwd);
@@ -2725,38 +2743,65 @@ it("an attachment that reports a small size is still stopped at the limit", asyn
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
-// The name is swapped right after the open of it, so everything that is read
-// or checked has to come from the descriptor that open returned.
+// A name is swapped right after the open of the source or of the attachment,
+// so everything that is read or checked has to come from the descriptor that
+// open returned, and `origin` never names what was put in its place.
 it.each([
-  ["source becomes a link", "ticket.txt", "link"],
-  ["attachment becomes a link", "shot.png", "link"],
-  ["attachment becomes a directory", "shot.png", "directory"],
+  ["source becomes a link", "ticket.txt", "ticket.txt", "link"],
+  [
+    "source becomes a link to where it was moved",
+    "ticket.txt",
+    "ticket.txt",
+    "link-back",
+  ],
+  [
+    "directory above the source becomes a link",
+    "docs/ticket.txt",
+    "docs",
+    "directory-link",
+  ],
+  ["attachment becomes a link", "ticket.txt", "shot.png", "link"],
+  ["attachment becomes a directory", "ticket.txt", "shot.png", "directory"],
 ])(
   "a %s after the open: what was opened is recorded",
-  async (_label, swapped, becomes) => {
+  async (_label, source, swapped, becomes) => {
     const fx = await makeFixture();
-    writeTicket(fx.repo);
+    for (const dir of ["docs", "elsewhere"]) {
+      fs.mkdirSync(path.join(fx.repo, dir));
+    }
+    fs.writeFileSync(path.join(fx.repo, source), TICKET);
+    fs.writeFileSync(path.join(fx.repo, "elsewhere", "ticket.txt"), "other\n");
     const attached = Buffer.from("the attachment that was opened\n");
     fs.writeFileSync(path.join(fx.repo, "shot.png"), attached);
     fs.writeFileSync(path.join(fx.repo, "other"), "something else\n");
     const name = path.join(fx.repo, swapped);
+    const opened = path.join(
+      fx.repo,
+      swapped === "shot.png" ? swapped : source,
+    );
     const real = fs.openSync;
     let swaps = 0;
+    let sourceOpens = 0;
     const spy = vi.spyOn(fs, "openSync").mockImplementation(((
       ...args: Parameters<typeof fs.openSync>
     ) => {
       const fd = real(...args);
-      if (args[0] === name && swaps === 0) {
+      if (args[0] === path.join(fx.repo, source)) sourceOpens += 1;
+      if (args[0] === opened && swaps === 0) {
         swaps += 1;
         fs.renameSync(name, `${name}.opened`);
         if (becomes === "link") fs.symlinkSync("other", name);
-        else fs.mkdirSync(name);
+        else if (becomes === "link-back") {
+          fs.symlinkSync(`${swapped}.opened`, name);
+        } else if (becomes === "directory-link") {
+          fs.symlinkSync("elsewhere", name);
+        } else fs.mkdirSync(name);
       }
       return fd;
     }) as typeof fs.openSync);
     try {
       await intakeFile({
-        sourcePath: path.join(fx.repo, "ticket.txt"),
+        sourcePath: path.join(fx.repo, source),
         id: "sg-swap",
         repo: fx.repo,
         remote: "origin",
@@ -2768,6 +2813,10 @@ it.each([
       spy.mockRestore();
     }
     expect(swaps).toBe(1);
+    expect(sourceOpens).toBe(1);
+    // Every case records the file name of the source: it sits at the root, or
+    // its directory no longer leads to it.
+    expect(readMeta(fx.repo, "sg-swap").origin).toBe("ticket.txt");
     expect(
       fs.readFileSync(
         path.join(fx.repo, "specs", "sg-swap", "source", "ticket.md"),

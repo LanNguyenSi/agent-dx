@@ -197,7 +197,10 @@ after `commands_ref`, `"carried_from": "<old spec id>"`; a plain intake
 never writes it. `origin` is the path of the source file relative to the
 target repository, with forward slashes: the same value for an absolute and
 for a relative argument and from whatever directory the command runs, and the
-file name alone when the file is outside the repository. It is informative
+file name alone when the file is outside the repository. The path belongs to
+the file whose bytes were read: when the name given, or a directory above it,
+no longer leads to that file, or the name has become a link, after the read,
+only the file name given is recorded. It is informative
 only: nothing reads it. A `meta.json` written by an earlier release may hold
 the source path exactly as given on the command line, including an absolute
 path; such a file is still read and is never rewritten. `fetched_at` is the
