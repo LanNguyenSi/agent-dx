@@ -1184,7 +1184,8 @@ describe("the cold-reader duties", () => {
 
   it.each([
     "Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and `source/`, and in the delta step also `review/coldread.md` and `review/history/coldread.r<n>.md`.",
-    "Every other file of a spec directory is closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in the directory of another spec; a source directory that shares a name with one of these, such as `src/review/`, is not closed.",
+    "Every other file of a spec directory is closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in the directory of another spec; a source directory that shares a name with one of these, such as `src/evidence/`, is not closed.",
+    "In the delta step of a probe run, and only there, it opens `review/coldread.probe.md` and `review/history/coldread.probe.r<n>.md` in place of those two.",
     "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
     "Such a search leaves out every closed file, `review/`, `discovery.md` and `drafts/` of a spec directory among them.",
     "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
@@ -1200,6 +1201,12 @@ describe("the cold-reader duties", () => {
     ]) {
       expect(text.replace(/\s+/g, " ")).toContain(sentence);
     }
+  });
+
+  it("the formats doc names a blind read that took in a closed file beside the author's context", () => {
+    expect(read("docs/formats.md").replace(/\s+/g, " ")).toContain(
+      "`false` says the reader worked with the author's context, or that its blind read took in a file closed to it;",
+    );
   });
 
   it("the Independence section holds the value for a search of a closed file", () => {

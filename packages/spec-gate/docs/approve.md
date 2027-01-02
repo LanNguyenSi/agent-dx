@@ -1788,8 +1788,8 @@ Named here instead of closed:
   that anyone read the spec, or that what the file says is true.
 - `cold-read-not-independent` (in `gaps` when the cold read at the commit that
   is judged says `independent: false`): the cold reader worked with the
-  author's context. The check read the file from git at that commit; it does
-  not make the approval fail. A cold read that is missing or does not parse
+  author's context, or its blind read took in a file closed to it. The check
+  read the file from git at that commit; it does not make the approval fail. A cold read that is missing or does not parse
   fails condition 4 and adds no gap; a stale one that says `independent: false`
   still adds `cold-read-not-independent`.
 - `cold-read-not-resolved` (in `gaps` when the final lint of the full profile

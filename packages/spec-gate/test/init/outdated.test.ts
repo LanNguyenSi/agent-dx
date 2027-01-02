@@ -89,10 +89,12 @@ describe.each(HARNESSES)("%s: a file of an earlier release", (harness) => {
     // rendered at 0.10.0; with the skill changed again since, that file is
     // outdated too and reports 0.10.0 rather than the shared 0.3.0. The
     // cold-reader of 0.10.0 repeats the text first rendered at 0.6.0, and so
-    // does that of 0.11.0. Columns: release, SKILL.md, cold-reader, the rest.
+    // does that of 0.11.0. The translator of 0.13.0 repeats the text of
+    // 0.11.0. Columns: release, SKILL.md, cold-reader, the rest.
     ["0.1.2", "0.1.2", "0.1.2", "0.1.2"],
     ["0.10.0", "0.10.0", "0.6.0", "0.3.0"],
     ["0.11.0", "0.11.0", "0.6.0", "0.11.0"],
+    ["0.13.0", "0.13.0", "0.13.0", "0.11.0"],
   ] as const)(
     "%s: only the files that changed since are outdated, SKILL.md from %s, the cold-reader from %s, the rest from %s",
     (version, skill, coldReader, rest) => {

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The cold-reader role, step [6] of the skill and the roles doc let the delta
+  step of a probe run open the probe cold reads in place of the real ones. The
+  example of a source directory that shares a name with a closed file is
+  `src/evidence/`.
+- The texts on `independent: false` (lint rule, approval gap and their docs)
+  name both reasons: the author's context, and a blind read that took in a file
+  closed to it.
+- The README and the help of `intake github` name the issue title beside the
+  body and the comments.
+- The `answer` command in the translator role and in the open-questions comment
+  draft carries `--channel` and `--author`, and the help of `answer` says that
+  `--accept-recommended` takes no text.
+
 ## [0.13.0] - 2027-01-01
 
 ### Security

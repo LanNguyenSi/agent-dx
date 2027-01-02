@@ -241,10 +241,13 @@ read it in [lint.md](lint.md). The cold-reader does not open
 Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`,
 `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and
 `source/`, and in the delta step also `review/coldread.md` and
-`review/history/coldread.r<n>.md`. Every other file of a spec directory is
-closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in
-the directory of another spec; a source directory that shares a name with one
-of these, such as `src/review/`, is not closed. A recursive search or glob
+`review/history/coldread.r<n>.md`. In the delta step of a probe run, and only
+there, it opens `review/coldread.probe.md` and
+`review/history/coldread.probe.r<n>.md` in place of those two. Every other file
+of a spec directory is closed to it, `acks.yaml`, `evidence/` and
+`bindings.log` among them, also in the directory of another spec; a source
+directory that shares a name with one of these, such as `src/evidence/`, is not
+closed. A recursive search or glob
 over the spec directory or the repository counts as opening every file it
 takes in, also when it prints nothing from it. Such a search leaves out every
 closed file, `review/`, `discovery.md` and `drafts/` of a spec directory

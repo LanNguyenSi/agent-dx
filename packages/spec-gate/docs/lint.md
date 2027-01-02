@@ -700,7 +700,7 @@ that they exist; the rules that need git are covered as described under
 | `self-reported` | warning | full | no | yes | A row's evidence file holds an envelope of producer local or host. producer ci is not judged by lint: closure marks it verified only when the host vouches for its run and the run ended in a way that fits the envelope's result (closure --github-repo). Acknowledge with the row ID. |
 | `evidence-unknown-row` | error | full | no | no | Every well-named evidence/TP-<n>.jsonl names a test-plan row: the file name is the mapping from an envelope to its row, and a file for an unknown TP ID is an error. |
 | `coldread` | error | full | yes | no | review/coldread.md exists and its digest is the digest of the normative layer now, computed from spec.md, testplan.yaml and the argv at commands_ref (coldread-missing, coldread-stale, coldread-digest-failed). The check proves the cold read was written for the current layer, not that a reading took place. |
-| `coldread-not-independent` | warning | full | yes | no | review/coldread.md says independent: false: the cold reader worked with the author's context. Cannot be acknowledged. |
+| `coldread-not-independent` | warning | full | yes | no | review/coldread.md says independent: false: the cold reader worked with the author's context, or its blind read took in a file closed to it. Cannot be acknowledged. |
 | `coldread-outcome` | warning | full | yes | yes | review/coldread.md records how the cold-read loop ended and did not end clean: open findings (high and medium above 0) below the cap of 3 rounds (coldread-outcome-open), at the cap or later (coldread-outcome-cap: the loop ended there with open findings), or with the round and open keys missing so the counts are unknown (coldread-outcome-unknown). Acknowledge with id open. |
 <!-- END generated: rules -->
 
@@ -1124,7 +1124,8 @@ light spec included), while the rules themselves are skipped there. The rule pro
 a cold read was written for the current normative layer. It cannot prove that
 a reading took place. `coldread-not-independent` (warning, not
 acknowledgeable, needs no git): the file says `independent: false`, the
-reader worked with the author's context. `coldread-outcome` (warning,
+reader worked with the author's context, or its blind read took in a file
+closed to it. `coldread-outcome` (warning,
 acknowledgeable with id `open`, needs no git) reads the loop outcome and
 stays silent only when the read came out clean: with both `round` and `open`
 present and `high` plus `medium` above 0 the message names the counts and
