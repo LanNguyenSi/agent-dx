@@ -1496,6 +1496,88 @@ it("a branch that cannot be fetched is a fetch-failed error and writes nothing",
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
+/** What a case does to the fixture; the arguments after the ticket and the id. */
+// The base no-unused-vars rule reads the names in a signature as variables.
+// eslint-disable-next-line no-unused-vars
+type Withheld = (fx: Fixture) => Promise<string[]>;
+
+const TOKEN = "madeUpToken0123";
+const HELD = "(withheld: it holds GITHUB_TOKEN)";
+
+const renamedRemote = async (fx: Fixture): Promise<string[]> => {
+  await git(fx.repo, "remote", "rename", "origin", TOKEN);
+  return ["--remote", TOKEN];
+};
+
+// A name that holds the token is withheld where the message names it; a
+// message the verb words around a path that holds it is withheld after its code.
+it.each<[string, Withheld, string]>([
+  [
+    "a remote that is not configured",
+    async () => ["--remote", TOKEN],
+    `no-remote: remote "${HELD}" is not configured`,
+  ],
+  [
+    "a remote that cannot be read",
+    async (fx) => {
+      await git(fx.repo, "remote", "add", TOKEN, path.join(fx.root, "gone"));
+      return ["--remote", TOKEN];
+    },
+    `no-remote: remote "${HELD}" cannot be read: `,
+  ],
+  [
+    "a remote that names no default branch",
+    async (fx) => {
+      fs.writeFileSync(
+        path.join(fx.remote, "HEAD"),
+        "ref: refs/heads/nothing\n",
+      );
+      return renamedRemote(fx);
+    },
+    `no-default-branch: remote "${HELD}" names no default branch`,
+  ],
+  [
+    "a remote whose HEAD names no branch",
+    async (fx) => {
+      await git(fx.remote, "update-ref", "refs/tags/trunk", fx.remoteHead);
+      fs.writeFileSync(path.join(fx.remote, "HEAD"), "ref: refs/tags/trunk\n");
+      return renamedRemote(fx);
+    },
+    `bad-default-branch: the HEAD of remote "${HELD}" does not name`,
+  ],
+  [
+    "a branch and a remote of a failed fetch",
+    async (fx) => [...(await renamedRemote(fx)), "--branch", TOKEN],
+    `fetch-failed: cannot fetch "${HELD}" from "${HELD}": `,
+  ],
+  [
+    "a --repo directory that is no work tree",
+    async (fx) => {
+      const dir = path.join(fx.root, TOKEN);
+      fs.mkdirSync(dir);
+      return ["--repo", dir];
+    },
+    `repo-invalid: --repo "${HELD}" is not inside a git work tree`,
+  ],
+  [
+    "an attachment path",
+    async () => ["--attach", `${TOKEN}.png`],
+    `attachment-missing: ${HELD}`,
+  ],
+])("intake file withholds the token in %s", async (_name, prepare, shown) => {
+  const fx = await makeFixture();
+  const ticket = writeTicket(fx.repo);
+  const args = await prepare(fx);
+  const run = await runCli(
+    ["intake", "file", ticket, "--id", "sg-held", ...args],
+    fx.repo,
+    { ...process.env, GITHUB_TOKEN: TOKEN },
+  );
+  expect(run.code).toBe(2);
+  expect(run.stderr).toContain(`spec-gate: ${shown}`);
+  expect(run.stderr + run.stdout).not.toContain(TOKEN);
+});
+
 it("a GIT_DIR of the caller does not redirect base_commit", async () => {
   const fx = await makeFixture();
   const decoy = await makeFixture();
@@ -3328,6 +3410,14 @@ it("FETCH_HEAD must hold exactly one for-merge entry for this branch", () => {
     expect(() => parseFetchHead(content, "main"), label).toThrow(
       /fetch-failed/,
     );
+  }
+  vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
+  try {
+    expect(() => parseFetchHead("", "madeUpToken0123")).toThrow(
+      'cannot fetch "(withheld: it holds GITHUB_TOKEN)"',
+    );
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
 

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A path, ref or name taken from git or the file system that holds
+  `GITHUB_TOKEN` is shown as `(withheld: it holds GITHUB_TOKEN)`: the changed
+  paths of `spec-changes-config` (`lint` and `propose`), the hit paths of
+  `drift`, the paths and spec roots of `repo-check` and of the `bindings-log`
+  rule, unexpected entries of `evidence/`, and the remote, branch and `--repo`
+  names of `intake`. `intake file` withholds any other error message that holds
+  it after the error code, and the text of an unexpected error is withheld as a
+  whole. Before, each of these printed the token. The whole stderr of git is
+  searched before a line of it is chosen, so a token with a line break inside
+  is found.
+
 ## [0.13.1] - 2027-01-02
 
 ### Security

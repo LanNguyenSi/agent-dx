@@ -437,6 +437,38 @@ describe("spec-gate questions, answer and status", () => {
       expect(JSON.parse(status.stdout)).toMatchObject({ questions: null });
     });
 
+    // A write to stdout that throws stands for any exception no verb catches.
+    it.each([
+      [
+        "a text that holds the token is withheld",
+        "failed near madeUpToken0123",
+        "spec-gate: unexpected error: (withheld: it holds GITHUB_TOKEN)\n",
+      ],
+      [
+        "a text without it is shown with its stack",
+        "failed near the end",
+        "spec-gate: unexpected error: Error: failed near the end\n    at ",
+      ],
+    ])("the last catch: %s", async (_name, thrown, shown) => {
+      const dir = specHome([], []);
+      const preload =
+        "data:text/javascript,process.stdout.write=()=>{throw new Error(process.env.THROWN)}";
+      const run = await runBounded(
+        process.execPath,
+        ["--import", preload, cliPath, "questions", dir],
+        {
+          env: {
+            ...process.env,
+            GITHUB_TOKEN: "madeUpToken0123",
+            THROWN: thrown,
+          },
+        },
+      );
+      expect(run.code).toBe(2);
+      expect(run.stderr).toContain(shown);
+      expect(run.stderr).not.toContain("madeUpToken");
+    });
+
     it("exits 2 on a directory that is not one", async () => {
       const run = await runCli(["questions", path.join(scratch(), "nope")]);
       expect(run.code).toBe(2);

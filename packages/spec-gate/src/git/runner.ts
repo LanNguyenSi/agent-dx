@@ -251,16 +251,17 @@ function capLine(shown: string): string {
  * git chose to print must not format the caller's screen or hide what follows)
  * and the result is at most {@link STDERR_LINE_MAX} characters (three of them
  * the dots that mark a cut). It is `""` when there is nothing to show, when the
- * line may hold a credential (see {@link mayHoldCredentials}), or when it holds
- * the token of the environment: such a line is withheld whole, and the token is
- * looked for in the line as git wrote it, before the mask and the cut, so a
- * token that masking changes or that straddles the cut still withholds the
- * line. Bytes that are not UTF-8 read as replacement characters.
+ * line may hold a credential (see {@link mayHoldCredentials}), or when the
+ * stderr holds the token of the environment anywhere: the token is looked for
+ * in the whole text as git wrote it, before a line is chosen, masked or cut, so
+ * a token that holds a line break, that masking changes or that straddles the
+ * cut still withholds the line. Bytes that are not UTF-8 read as replacement
+ * characters.
  */
 export function gitStderrLine(stderr: Buffer): string {
+  if (holdsToken(stderr.toString("utf8"), readToken(process.env))) return "";
   const line = firstMeaningfulLine(completeLines(stderr));
   if (mayHoldCredentials(line)) return "";
-  if (holdsToken(line, readToken(process.env))) return "";
   return capLine(maskUnsafe(line));
 }
 

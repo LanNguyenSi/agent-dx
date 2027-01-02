@@ -5,7 +5,7 @@
  * `cli.test.ts`; here a row is read from whether `hits` is empty.
  */
 import fs from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { runDrift } from "../../src/drift/index.js";
 import {
   SPEC_REL,
@@ -98,6 +98,24 @@ describe("drift report", () => {
       { path: "src/legacy.ts", nongoals: ["NG-1"], bindings: [] },
     ]);
     expect(rep.interrupt_candidates).toEqual(["NG-1"]);
+  });
+
+  it("withholds a hit path that holds the token", async () => {
+    const r = await repo({
+      steps: [{ "src/auth/madeUpToken0123.ts": "t\n" }],
+    });
+    vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
+    try {
+      expect((await report(r)).hits).toEqual([
+        {
+          path: "(withheld: it holds GITHUB_TOKEN)",
+          nongoals: ["NG-1"],
+          bindings: [],
+        },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("hits a path a Non-goal glob covers", async () => {

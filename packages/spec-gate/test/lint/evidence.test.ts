@@ -6,7 +6,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EVIDENCE_FILE_RE, evidenceFileTpId } from "../../src/formats/index.js";
 import {
   lintSpecDir,
@@ -311,6 +311,25 @@ describe("the loader's evidence/ scan", () => {
     expect(skipReason(report, "self-reported")).toBe("input-failed");
     expect(skipReason(report, "evidence-unknown-row")).toBe("input-failed");
   });
+
+  it.each([
+    ["format", "a file", "evidence/madeUpToken0123.txt"],
+    ["file", "a directory", "evidence/madeUpToken0123/x"],
+  ])(
+    "a %s finding withholds the name of %s that holds the token",
+    (rule, _what, entry) => {
+      vi.stubEnv("GITHUB_TOKEN", "madeUpToken0123");
+      try {
+        const found = ofRule(run({ [entry]: "x\n" }), rule);
+        expect(found.map((f) => f.file)).toEqual([
+          "evidence/(withheld: it holds GITHUB_TOKEN)",
+        ]);
+        expect(found[0]!.message).not.toContain("madeUpToken");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it("a symlink named like a row file is a file finding, not followed", () => {
     const dir = specDir(PLAN_FILES);

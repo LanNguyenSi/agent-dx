@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   MAX_SPEC_FILES,
   MAX_TREE_ENTRIES,
@@ -536,6 +536,110 @@ describe("spec-gate repo-check", { timeout: 60_000 }, () => {
     const report = check(repo);
     expect(report.diff_base).toBe(branchPoint);
     expect(report.findings).toEqual([]);
+  });
+
+  describe("a path or a spec root that holds the token is withheld", () => {
+    const TOKEN = "madeUpToken0123";
+    const HELD = "(withheld: it holds GITHUB_TOKEN)";
+
+    /** The findings as `path code` pairs, with the token in the environment. */
+    function withToken(repo: Repo): RepoCheckReport["findings"] {
+      vi.stubEnv("GITHUB_TOKEN", TOKEN);
+      try {
+        const findings = check(repo).findings;
+        expect(JSON.stringify(findings)).not.toContain(TOKEN);
+        return findings;
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+
+    const pairs = (repo: Repo): string[] =>
+      withToken(repo).map((f) => `${f.path} ${f.code}`);
+
+    it("a removed spec and its log", async () => {
+      const repo = await merged({
+        [`${TOKEN}/spec.md`]: spec("a", "proposed"),
+        [`${TOKEN}/bindings.log`]: LOG,
+      });
+      await repo.commit(
+        { [`${TOKEN}/spec.md`]: null, [`${TOKEN}/bindings.log`]: null },
+        "remove",
+      );
+      expect(pairs(repo)).toEqual([
+        `${HELD} log-removed`,
+        `${HELD} spec-removed`,
+      ]);
+    });
+
+    it("a proposed spec without a log", async () => {
+      const repo = await merged({ "x.txt": "x\n" });
+      await repo.commit(
+        { [`specs/${TOKEN}/spec.md`]: spec("a", "proposed") },
+        "add",
+      );
+      expect(pairs(repo)).toEqual([`${HELD} log-missing`]);
+    });
+
+    it("a moved spec root, one finding for each spec", async () => {
+      const repo = await merged({
+        ".spec-gate/config.yaml": `specs_root: ${TOKEN}\n`,
+        [`${TOKEN}/a/spec.md`]: spec("a", "proposed"),
+        [`${TOKEN}/a/bindings.log`]: LOG,
+        [`${TOKEN}/b/spec.md`]: spec("b", "proposed"),
+        [`${TOKEN}/b/bindings.log`]: LOG,
+      });
+      await repo.commit(
+        { ".spec-gate/config.yaml": `specs_root: x/${TOKEN}\n` },
+        "move the root",
+      );
+      const findings = withToken(repo);
+      expect(findings.map((f) => `${f.path} ${f.code}`)).toEqual([
+        `${HELD} specs-root-moved`,
+        `${HELD} specs-root-moved`,
+      ]);
+      expect(findings[0]!.message).toContain(
+        `under the spec root ${HELD}/ at the diff base, and specs_root is ${HELD} at HEAD`,
+      );
+    });
+
+    it("too many changed specs under the root", async () => {
+      const repo = await merged({
+        ".spec-gate/config.yaml": `specs_root: ${TOKEN}\n`,
+      });
+      const file = plumb(
+        repo,
+        ["hash-object", "-w", "--stdin"],
+        spec("s", "proposed"),
+      );
+      const dir = plumb(repo, ["mktree"], `100644 blob ${file}\tspec.md\n`);
+      const root = plumb(
+        repo,
+        ["mktree"],
+        Array.from(
+          { length: MAX_SPEC_FILES + 1 },
+          (_, i) => `040000 tree ${dir}\td${i}\n`,
+        ).join(""),
+      );
+      const settings = plumb(repo, ["rev-parse", "HEAD:.spec-gate"]);
+      const tree = plumb(
+        repo,
+        ["mktree"],
+        `040000 tree ${settings}\t.spec-gate\n040000 tree ${root}\t${TOKEN}\n`,
+      );
+      const head = plumb(repo, [
+        "commit-tree",
+        tree,
+        "-p",
+        "HEAD",
+        "-m",
+        "many",
+      ]);
+      plumb(repo, ["update-ref", "HEAD", head]);
+      const findings = withToken(repo);
+      expect(findings.map((f) => f.code)).toEqual(["tree-too-large"]);
+      expect(findings[0]!.message).toContain(`under ${HELD}/`);
+    });
   });
 
   it("findings are sorted by path, then code", async () => {

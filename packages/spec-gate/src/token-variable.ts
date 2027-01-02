@@ -1,7 +1,7 @@
 /**
  * The environment variable the host token is read from, the one no git child
- * process is given (`gitEnv` in `src/git/runner.ts`), the two checks that
- * keep the token out of an output, and the character class that masks a text
+ * process is given (`gitEnv` in `src/git/runner.ts`), the checks and the
+ * display form that keep the token out of an output, and the character class that masks a text
  * from a repository (here because {@link holdsToken} knows the masked form).
  * Kept apart from the host construction so the git runner can name the
  * variable and withhold the token without importing the host adapters;
@@ -48,4 +48,16 @@ export function holdsToken(text: string, token: string): boolean {
   return [token, JSON.stringify(token).slice(1, -1)].some((form) =>
     masked.includes(maskUnsafe(form)),
   );
+}
+
+/**
+ * The display form of a text that was taken from git or from a path: fixed
+ * words in its place when it holds the token of the environment (see
+ * {@link holdsToken}), else the text as it is, neither masked nor cut. It is
+ * asked about the text as it was read, before anything changes it.
+ */
+export function shownText(text: string): string {
+  return holdsToken(text, readToken(process.env))
+    ? `(withheld: it holds ${TOKEN_VARIABLE})`
+    : text;
 }

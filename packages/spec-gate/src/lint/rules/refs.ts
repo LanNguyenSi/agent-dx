@@ -23,6 +23,7 @@ import {
 } from "../git/index.js";
 import { valueOf } from "../inputs.js";
 import type { GitInputs, RuleContext, RuleDef, RuleFinding } from "../types.js";
+import { shownText } from "../../token-variable.js";
 
 const SPEC = "spec.md";
 const TESTPLAN = "testplan.yaml";
@@ -148,7 +149,7 @@ export const checkSpecChangesConfig = guarded(
     changedPaths(git.repo, git.diffBase, git.head)
       .filter(underSpecGate)
       .map((p) => ({
-        file: `repo:${maskUnsafe(p)}`,
+        file: `repo:${maskUnsafe(shownText(p))}`,
         path: "$",
         code: "spec-changes-config",
         message: `the spec change touches ${SPEC_GATE_DIR}/; a change there is a pull request of its own and a spec pull request that makes one is never approved`,

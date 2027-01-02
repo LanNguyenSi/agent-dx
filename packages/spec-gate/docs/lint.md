@@ -145,6 +145,10 @@ git inputs, and every optional file that an error rule needs, such as
 `path`, `rule`, `id` (none first) and `message`; strings compare by UTF-16 code
 unit. Usage errors go to stderr as text, never into the report.
 
+A path or a name from git or the file system that holds `GITHUB_TOKEN` is shown
+as `(withheld: it holds GITHUB_TOKEN)` in the findings of `spec-changes-config`,
+`bindings-log` and the `evidence/` layout; see [commands.md](commands.md#a-path-or-a-name-that-holds-the-token).
+
 ## Exit codes
 
 | Code | Meaning |

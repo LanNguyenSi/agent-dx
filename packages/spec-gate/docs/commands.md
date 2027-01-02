@@ -116,9 +116,10 @@ never shown; it can be the output of another program. The line is taken from
 the complete lines in the first 8 KiB of stderr, at most 400 characters of it
 are shown (three dots mark a cut), and control characters and format marks
 become `?`. It is shown as git wrote it or not at all: it is withheld whole
-when it holds `GITHUB_TOKEN` (as it is, as a JSON text holds it, or with
-control characters and format marks read as `?`; asked about the line as git
-wrote it, before the mask and the cut), an `@` (one `git@` that is the user of an ssh
+when the stderr holds `GITHUB_TOKEN` anywhere (as it is, as a JSON text holds
+it, or with control characters and format marks read as `?`; asked about the
+whole text as git wrote it, before a line is chosen, masked or cut, so that a
+token with a line break inside is found), when it holds an `@` (one `git@` that is the user of an ssh
 remote, in a line with no other URL, does not count), or `://` together with a
 `?` or a `#`. With no line to show, the message says what it said before.
 
@@ -171,6 +172,29 @@ field that holds it is replaced by `(withheld: it holds GITHUB_TOKEN)`.
 Otherwise control characters and format marks become `?` and the field is cut
 after 200 characters (three dots mark the cut). An empty or unset token
 withholds nothing.
+
+## A path or a name that holds the token
+
+A path, a ref or a name that a message or a report takes from git or from the
+file system is checked for `GITHUB_TOKEN` in the same forms, before anything
+changes it, and one that holds it is shown as `(withheld: it holds
+GITHUB_TOKEN)`. It is not cut and, without the token, shown as before. This
+holds for:
+
+- the changed paths of `spec-changes-config` (`lint` and `propose`);
+- the hit paths of `drift`;
+- the other spec directory, the log path and the spec root that the
+  `bindings-log` rule names;
+- the name of an entry of `evidence/` that is no `TP-<n>.jsonl` file;
+- the paths and the spec roots of `repo-check`;
+- the remote, the branch and the `--repo` directory that `intake` names when a
+  git call fails.
+
+`intake file` prints any other message that holds the token, such as one that
+names the source or an attachment, as its error code followed by the same
+words. An unexpected error of any verb whose text holds the token is replaced
+as a whole. Messages that repeat the `<spec-dir>` or another argument as it was
+given, outside `intake file`, are not checked.
 
 ## Integration branch other than main
 

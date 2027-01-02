@@ -44,6 +44,7 @@ import {
   checkSlicerReturn,
   exportSpecDir,
 } from "./exporters/index.js";
+import { shownText } from "./token-variable.js";
 
 /**
  * The one way a message reaches stderr, the parser's own errors included:
@@ -215,7 +216,10 @@ intake
         process.exitCode = run.exitCode;
       } catch (err) {
         if (!(err instanceof IntakeError)) throw err;
-        writeErr(`spec-gate: ${err.message}\n`);
+        // A message of this verb names the source, the repository and the
+        // attachments as they were given; the code stays, the rest is asked.
+        const detail = err.message.slice(err.code.length + 2);
+        writeErr(`spec-gate: ${err.code}: ${shownText(detail)}\n`);
         process.exitCode = 2;
       }
     },
@@ -1489,7 +1493,7 @@ try {
     // An unexpected exception is never silent: name it, then exit 2.
     const text =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
-    writeErr(`spec-gate: unexpected error: ${text}\n`);
+    writeErr(`spec-gate: unexpected error: ${shownText(text)}\n`);
     process.exitCode = 2;
   }
 }
