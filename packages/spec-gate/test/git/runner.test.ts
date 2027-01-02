@@ -827,6 +827,13 @@ describe("the one line a message carries of git's stderr", () => {
     expect(digestReason("fatal: ghp_axb was refused\n")).toContain("ghp_axb");
   });
 
+  it("a token that the mask changes is looked for in the line git wrote", () => {
+    process.env["GITHUB_TOKEN"] = "madeUpTok\u200bvalue";
+    const message = digestReason("fatal: madeUpTok\u200bvalue was refused\n");
+    expect(message).toContain("(no top level)");
+    expect(message).not.toContain("madeUpTok");
+  });
+
   // The same line where the runner reports the call itself as the failure: the
   // clause is there when the child said something and absent when it did not,
   // so a call that fails in silence reads exactly as it did before.
