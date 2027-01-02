@@ -7,6 +7,8 @@ import tsParser from "@typescript-eslint/parser";
 const STREAM_MESSAGE =
   "write through the writers of src/cli.ts, which withhold the token";
 const STREAM = "/^std(out|err)$/";
+const WRITE_CALL =
+  "/^(write|writeSync|writeFile|writeFileSync|appendFile|appendFileSync)$/";
 const STREAM_SELECTORS = [
   `MemberExpression[object.name='process'][property.name=${STREAM}]`,
   `MemberExpression[object.name='process'][property.value=${STREAM}]`,
@@ -14,8 +16,10 @@ const STREAM_SELECTORS = [
   `VariableDeclarator[init.name='process'] > ObjectPattern > Property[key.name=${STREAM}]`,
   `ImportDeclaration[source.value=/^(node:)?process$/] > ImportSpecifier[imported.name=${STREAM}]`,
   "ImportDeclaration[source.value=/^(node:)?console$/]",
-  "CallExpression[callee.property.name=/^(write|writeSync|writeFile|writeFileSync|appendFile|appendFileSync)$/][arguments.0.value=1]",
-  "CallExpression[callee.property.name=/^(write|writeSync|writeFile|writeFileSync|appendFile|appendFileSync)$/][arguments.0.value=2]",
+  `CallExpression[callee.property.name=${WRITE_CALL}][arguments.0.value=1]`,
+  `CallExpression[callee.property.name=${WRITE_CALL}][arguments.0.value=2]`,
+  `CallExpression[callee.name=${WRITE_CALL}][arguments.0.value=1]`,
+  `CallExpression[callee.name=${WRITE_CALL}][arguments.0.value=2]`,
   "Literal[value=/^\\u002Fdev\\u002F(stdout|stderr|tty)$/]",
   "MemberExpression[object.name='process'][property.name='emitWarning']",
   "Property[key.name='stdio'] Literal[value='inherit']",

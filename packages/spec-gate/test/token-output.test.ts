@@ -532,6 +532,8 @@ describe("a write to a stream outside the writers fails the lint", () => {
     ['console.log("x");'],
     ['import { log } from "node:console"; log("x");'],
     ['import fs from "node:fs"; fs.writeSync(1, "x");'],
+    ['import { writeSync } from "node:fs"; writeSync(1, "x");'],
+    ['import { appendFileSync } from "node:fs"; appendFileSync(2, "x");'],
     ['import fs from "node:fs"; fs.writeFileSync("/dev/stderr", "x");'],
     ['process.emitWarning("x");'],
     [
