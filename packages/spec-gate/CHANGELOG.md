@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- A text from git is searched for `GITHUB_TOKEN` before it is cut, quoted or
+- The line of git's stderr that a message carries, and the path and pattern of
+  an ignore rule, are searched for `GITHUB_TOKEN` before they are cut or
   masked, in its plain, JSON-escaped and masked form. In `doctor`, `propose`
   and the `bindings-log` rule of `lint`, an ignore file path or pattern that
   holds the token is shown as `(withheld: it holds GITHUB_TOKEN)`, so `doctor`

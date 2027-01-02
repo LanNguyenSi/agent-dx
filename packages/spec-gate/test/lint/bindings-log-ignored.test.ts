@@ -151,20 +151,34 @@ describe(
         "source",
         "",
       ],
+      [
+        "a pattern with the token of a variable that ends in a newline",
+        "madeUpToken0123\n",
+        "pattern",
+        "",
+      ],
+      [
+        "an excludes file path with a quoted token the mask also changes",
+        'madeUp"To\u200bken0123',
+        "source",
+        "",
+      ],
     ];
 
     for (const [name, token, field, padding] of withheld) {
       it(`${name}: the field is withheld`, async () => {
         const repo = await untrackedLog();
+        // What git holds: the token as it is read from the variable.
+        const held = token.trim();
         let where = ".gitignore:1";
         let shown = "(pattern (withheld: it holds GITHUB_TOKEN))";
         if (field === "pattern") {
           await repo.commit(
-            { ".gitignore": `specs/*/bindings.lo[g${padding}${token}]\n` },
+            { ".gitignore": `specs/*/bindings.lo[g${padding}${held}]\n` },
             "ignore",
           );
         } else {
-          const file = path.join(path.dirname(globalIgnore()), `x-${token}`);
+          const file = path.join(path.dirname(globalIgnore()), `x-${held}`);
           fs.writeFileSync(file, "*.log\n");
           await repo.sh("config", "core.excludesFile", file);
           where = "(withheld: it holds GITHUB_TOKEN):1";
