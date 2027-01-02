@@ -107,17 +107,22 @@ function attachmentType(filePath: string): string {
 
 /**
  * The bytes of the source: one hardened read, so a link at the name is never
- * followed, and the type, the size and the content come from one descriptor,
- * whose identity is returned with them. This function looks at the name again
- * only to word a refusal.
+ * followed, and the type, the size and the content come from one descriptor.
+ * The `origin` of the file is taken while that descriptor is still open, so
+ * that no other file can have its inode number at the comparison, and what
+ * happens to the name afterwards does not change it. This function looks at
+ * the name again only to word a refusal.
  */
-function readSourceFile(sourcePath: string): {
-  bytes: Buffer;
-  identity: FileIdentity;
-} {
+function readSourceFile(
+  sourcePath: string,
+  repoDir: string,
+): { bytes: Buffer; origin: string } {
   const shown = JSON.stringify(sourcePath);
-  const read = readHardenedFile(sourcePath, MAX_FILE_BYTES);
-  if (read.ok) return read;
+  let origin = path.basename(sourcePath);
+  const read = readHardenedFile(sourcePath, MAX_FILE_BYTES, (identity) => {
+    origin = recordedOrigin(sourcePath, repoDir, identity);
+  });
+  if (read.ok) return { bytes: read.bytes, origin };
   if (read.reason === "too-large") {
     throw new IntakeError(
       "source-too-large",
@@ -238,24 +243,25 @@ function collectAttachments(paths: readonly string[]): SourceAttachment[] {
  *
  * The names are resolved again after the read and may lead elsewhere by then.
  * The resolved path is recorded only while it names the file that was read
- * (`source`, the identity of that descriptor) and the name given is still no
- * link; otherwise the name given is recorded, its file name alone. The second
+ * (`source`, the identity of its descriptor, which the caller still holds
+ * open) and the name given is still no link; otherwise the name given is recorded, its file name alone. The second
  * condition covers a link put at the name that leads back to the same file
- * under another name. No file is opened here.
+ * under another name. No file is opened here. The path is resolved as it was
+ * given to the open: a `..` after a linked directory climbs from the place the
+ * link leads to, so it is not removed from the text first.
  */
 function recordedOrigin(
   sourcePath: string,
   repoDir: string,
   source: FileIdentity,
 ): string {
-  const abs = path.resolve(sourcePath);
-  const name = path.basename(abs);
+  const name = path.basename(sourcePath);
   let realSource: string;
   let realRepo: string;
   try {
-    realSource = fs.realpathSync.native(abs);
+    realSource = fs.realpathSync.native(sourcePath);
     realRepo = fs.realpathSync.native(repoDir);
-    if (fs.lstatSync(abs).isSymbolicLink()) return name;
+    if (fs.lstatSync(sourcePath).isSymbolicLink()) return name;
     const found = fs.lstatSync(realSource, { bigint: true });
     if (found.dev !== source.dev || found.ino !== source.ino) return name;
   } catch {
@@ -434,10 +440,7 @@ async function runIntakeFile(
     }
   }
   const repoDir = await resolveRepoDir(options.repo, timeoutMs);
-  const { bytes, identity } = readSourceFile(options.sourcePath);
-  // Right after the read, so that what happens to the name during the fetch
-  // does not change what is recorded.
-  const origin = recordedOrigin(options.sourcePath, repoDir, identity);
+  const { bytes, origin } = readSourceFile(options.sourcePath, repoDir);
   assertScannableText(bytes, options.sourcePath);
   const text = bytes.toString("utf8");
   const secret = findSecret(text);

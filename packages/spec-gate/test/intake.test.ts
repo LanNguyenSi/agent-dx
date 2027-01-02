@@ -1052,6 +1052,22 @@ const originCases: {
     },
   },
   {
+    // The open follows `lk` and climbs from `inner/deep`.
+    what: "a climb after a linked directory, from the place the link leads to",
+    id: "sg-origin-link-climb",
+    origin: "inner/ticket.txt",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "inner", "deep"), { recursive: true });
+      fs.mkdirSync(path.join(fx.repo, "docs"));
+      fs.writeFileSync(path.join(fx.repo, "inner", "ticket.txt"), TICKET);
+      fs.symlinkSync("../inner/deep", path.join(fx.repo, "docs", "lk"), "dir");
+      return {
+        args: ["docs/lk/../ticket.txt", "--id", "sg-origin-link-climb"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
     what: "the repository itself reached through a linked directory",
     id: "sg-origin-linked-repo",
     origin: "docs/ticket.txt",
@@ -2745,32 +2761,75 @@ it("an attachment that reports a small size is still stopped at the limit", asyn
 
 // A name is swapped right after the open of the source or of the attachment,
 // so everything that is read or checked has to come from the descriptor that
-// open returned, and `origin` never names what was put in its place.
+// open returned, and `origin` never names what was put in its place. The last
+// two rows are about the comparison behind `origin`: it is made before the
+// source is closed (afterwards the inode number may belong to another file,
+// as it does at once on some Linux file systems), and it compares the device
+// as well as the inode number.
 it.each([
-  ["source becomes a link", "ticket.txt", "ticket.txt", "link"],
   [
-    "source becomes a link to where it was moved",
+    "the source becomes a link after the open",
+    "ticket.txt",
+    "ticket.txt",
+    "link",
+    "ticket.txt",
+  ],
+  [
+    "the source becomes a link to where it was moved after the open",
     "ticket.txt",
     "ticket.txt",
     "link-back",
+    "ticket.txt",
   ],
   [
-    "directory above the source becomes a link",
+    "a directory above the source becomes a link after the open",
     "docs/ticket.txt",
     "docs",
     "directory-link",
+    "ticket.txt",
   ],
-  ["attachment becomes a link", "ticket.txt", "shot.png", "link"],
-  ["attachment becomes a directory", "ticket.txt", "shot.png", "directory"],
+  [
+    "the attachment becomes a link after the open",
+    "ticket.txt",
+    "shot.png",
+    "link",
+    "ticket.txt",
+  ],
+  [
+    "the attachment becomes a directory after the open",
+    "ticket.txt",
+    "shot.png",
+    "directory",
+    "ticket.txt",
+  ],
+  [
+    "the source is removed and its directory swapped after the close",
+    "docs/ticket.txt",
+    "docs",
+    "replaced-after-close",
+    "docs/ticket.txt",
+  ],
+  [
+    "the resolved path is on another device with the same inode number",
+    "docs/ticket.txt",
+    "docs",
+    "other-device",
+    "ticket.txt",
+  ],
 ])(
-  "a %s after the open: what was opened is recorded",
-  async (_label, source, swapped, becomes) => {
+  "%s: what was opened is recorded",
+  async (_label, source, swapped, becomes, origin) => {
     const fx = await makeFixture();
     for (const dir of ["docs", "elsewhere"]) {
       fs.mkdirSync(path.join(fx.repo, dir));
     }
     fs.writeFileSync(path.join(fx.repo, source), TICKET);
-    fs.writeFileSync(path.join(fx.repo, "elsewhere", "ticket.txt"), "other\n");
+    // Where the source is removed, this file is made only afterwards, so that
+    // it can get the freed inode number.
+    const elsewhere = path.join(fx.repo, "elsewhere", "ticket.txt");
+    if (becomes !== "replaced-after-close") {
+      fs.writeFileSync(elsewhere, "other\n");
+    }
     const attached = Buffer.from("the attachment that was opened\n");
     fs.writeFileSync(path.join(fx.repo, "shot.png"), attached);
     fs.writeFileSync(path.join(fx.repo, "other"), "something else\n");
@@ -2779,26 +2838,62 @@ it.each([
       fx.repo,
       swapped === "shot.png" ? swapped : source,
     );
-    const real = fs.openSync;
+    const sourceFile = fs.statSync(path.join(fx.repo, source), {
+      bigint: true,
+    });
+    const realOpen = fs.openSync;
+    const realClose = fs.closeSync;
+    const realLstat = fs.lstatSync;
     let swaps = 0;
     let sourceOpens = 0;
-    const spy = vi.spyOn(fs, "openSync").mockImplementation(((
-      ...args: Parameters<typeof fs.openSync>
-    ) => {
-      const fd = real(...args);
-      if (args[0] === path.join(fx.repo, source)) sourceOpens += 1;
-      if (args[0] === opened && swaps === 0) {
-        swaps += 1;
-        fs.renameSync(name, `${name}.opened`);
-        if (becomes === "link") fs.symlinkSync("other", name);
-        else if (becomes === "link-back") {
-          fs.symlinkSync(`${swapped}.opened`, name);
-        } else if (becomes === "directory-link") {
-          fs.symlinkSync("elsewhere", name);
-        } else fs.mkdirSync(name);
+    let sourceFd: number | undefined;
+    const swap = (): void => {
+      swaps += 1;
+      if (becomes === "replaced-after-close") {
+        fs.rmSync(path.join(fx.repo, source));
+        fs.writeFileSync(elsewhere, "other\n");
       }
-      return fd;
-    }) as typeof fs.openSync);
+      fs.renameSync(name, `${name}.opened`);
+      if (becomes === "link") fs.symlinkSync("other", name);
+      else if (becomes === "link-back") {
+        fs.symlinkSync(`${swapped}.opened`, name);
+      } else if (becomes === "directory") fs.mkdirSync(name);
+      else fs.symlinkSync("elsewhere", name);
+    };
+    const spies = [
+      vi.spyOn(fs, "openSync").mockImplementation(((
+        ...args: Parameters<typeof fs.openSync>
+      ) => {
+        const fd = realOpen(...args);
+        // Counted by the file behind the descriptor, whatever name led to it.
+        const file = fs.fstatSync(fd, { bigint: true });
+        if (file.dev === sourceFile.dev && file.ino === sourceFile.ino) {
+          sourceOpens += 1;
+        }
+        if (args[0] === path.join(fx.repo, source)) sourceFd ??= fd;
+        const atOpen =
+          becomes !== "replaced-after-close" && becomes !== "other-device";
+        if (atOpen && args[0] === opened && swaps === 0) swap();
+        return fd;
+      }) as typeof fs.openSync),
+      vi.spyOn(fs, "closeSync").mockImplementation((fd: number) => {
+        realClose(fd);
+        const due = becomes === "replaced-after-close" && fd === sourceFd;
+        if (due && swaps === 0) swap();
+      }),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((
+        file: string,
+        options?: { bigint?: boolean },
+      ) => {
+        const stat = realLstat(file, options);
+        // Only the comparison behind `origin` asks for bigint numbers.
+        if (becomes === "other-device" && options?.bigint === true) {
+          swaps += 1;
+          (stat as fs.BigIntStats).dev += 1n;
+        }
+        return stat;
+      }) as typeof fs.lstatSync),
+    ];
     try {
       await intakeFile({
         sourcePath: path.join(fx.repo, source),
@@ -2810,13 +2905,11 @@ it.each([
         check: false,
       });
     } finally {
-      spy.mockRestore();
+      for (const spy of spies) spy.mockRestore();
     }
     expect(swaps).toBe(1);
     expect(sourceOpens).toBe(1);
-    // Every case records the file name of the source: it sits at the root, or
-    // its directory no longer leads to it.
-    expect(readMeta(fx.repo, "sg-swap").origin).toBe("ticket.txt");
+    expect(readMeta(fx.repo, "sg-swap").origin).toBe(origin);
     expect(
       fs.readFileSync(
         path.join(fx.repo, "specs", "sg-swap", "source", "ticket.md"),
