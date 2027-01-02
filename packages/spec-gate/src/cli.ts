@@ -235,7 +235,7 @@ intake
   .command("github <issue>")
   .description(
     "create <root>/<id>/source/ in the target repository from one GitHub issue, read-only, <root> being the spec root at the fetched base commit (default specs/): " +
-      "the body and the comments become the sections of ticket.md; <issue> is <owner>/<name>#<number> " +
+      "the title, the body and the comments become the sections of ticket.md; <issue> is <owner>/<name>#<number> " +
       "or, with --github-repo, the issue number alone; the token is read from GITHUB_TOKEN only " +
       "and an empty value reads unauthenticated",
   )
@@ -842,7 +842,7 @@ program
   .option("--option <label>", "the label of the chosen option; needs --answer")
   .option(
     "--accept-recommended",
-    "answer with the question's recommended option; needs a question that carries one",
+    "answer with the question's recommended option and take no text (no --answer); needs a question that carries one",
   )
   .addOption(
     new Option("--channel <channel>", "where the answer was given")

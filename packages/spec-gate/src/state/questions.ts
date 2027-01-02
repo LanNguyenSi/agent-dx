@@ -203,7 +203,8 @@ export function commentDraft(
     "",
     "Each question below is still open. Answer one question per comment and",
     "name its ID in the answer (for example `QN-2`), so that it can be",
-    "recorded with `spec-gate answer <spec-dir> <question-id>`.",
+    "recorded with `spec-gate answer <spec-dir> <question-id> --answer <text>",
+    "--channel comment --author <login>`.",
     "",
   ];
   const blocks = unanswered.map((q) => {

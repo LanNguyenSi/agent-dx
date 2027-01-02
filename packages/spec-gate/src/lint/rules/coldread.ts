@@ -143,7 +143,7 @@ export function checkColdreadNotIndependent(ctx: RuleContext): RuleFinding[] {
       file,
       path: "frontmatter.independent",
       code: "coldread-not-independent",
-      message: `${file} says independent: false, the cold reader worked with the author's context; the cold read counts as freshness only`,
+      message: `${file} says independent: false, the cold reader worked with the author's context or its blind read took in a file closed to it; the cold read counts as freshness only`,
     },
   ];
 }
@@ -223,7 +223,7 @@ export const COLDREAD_RULES: readonly RuleDef[] = [
     gated: true,
     ackable: false,
     summary:
-      "review/coldread.md says independent: false: the cold reader worked with the author's context. Cannot be acknowledged.",
+      "review/coldread.md says independent: false: the cold reader worked with the author's context, or its blind read took in a file closed to it. Cannot be acknowledged.",
     needs: [],
     uses: ["coldread"],
     check: checkColdreadNotIndependent,

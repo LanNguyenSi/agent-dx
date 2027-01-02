@@ -87,7 +87,7 @@ those. You do not write `triage.json`, `acks.yaml`, `bindings.log`,
   question `blocking` when the spec cannot be proposed without the answer.
   Give every question, of every class, a `recommended` option and a one-line
   `recommended_reason`: the option you would take and the one reason for it,
-  so a person can answer it with `spec-gate answer <spec-dir> <QN> --accept-recommended`.
+  so a person can answer it with `spec-gate answer <spec-dir> <QN> --accept-recommended --channel <channel> --author <login>`.
 - Bind each row to a test (`new` or `existing`, with selector and file) in
   `bindings.yaml` when you know it; a `manual` row has no binding. Give each `red-first` row a selector that no other non-static row uses (with the file-level selector pair, a test file of its own): `spec-gate closure` reports a `red-first` row whose selector another row shares as `unproven` (`shared-selector`), because a test file run for two rows cannot show which test was red.
 - Before you return, in every pass and the first one too, re-check what your

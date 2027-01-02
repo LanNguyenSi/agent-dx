@@ -1660,8 +1660,10 @@ function result(condition: ConditionNumber, outcome: Outcome): ConditionResult {
 /**
  * The gap for the cold read at the commit that is judged, read from git at
  * the exact path `review/coldread.md`, never from the work tree.
- * `cold-read-not-independent`: it says `independent: false` (also when the
- * final lint found it stale: a gap never changes `approved`).
+ * `cold-read-not-independent`: it says `independent: false`, because the
+ * reader had the author's context or its blind read took in a file closed to
+ * it (also when the final lint found it stale: a gap never changes
+ * `approved`).
  * `cold-read-not-resolved`: it cannot be read or parsed there (absent at the
  * exact path, a git read fails, not UTF-8, does not parse) although the
  * final lint of the full profile found nothing against the cold read; the
@@ -1699,7 +1701,7 @@ function coldreadGap(
   if (cold.independent) return null;
   return {
     code: COLDREAD_NOT_INDEPENDENT_GAP,
-    message: `${COLDREAD_FILE} says independent: false: the cold reader worked with the author's context; the approval checks that the cold read is of the current digest, not who read`,
+    message: `${COLDREAD_FILE} says independent: false: the cold reader worked with the author's context or its blind read took in a file closed to it; the approval checks that the cold read is of the current digest, not who read`,
   };
 }
 

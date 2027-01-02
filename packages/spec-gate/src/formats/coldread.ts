@@ -5,7 +5,8 @@
  * Layout: YAML frontmatter with the two required keys, then free text. The
  * frontmatter says which digest the cold reader read (`digest`, the output
  * of `spec-gate digest` for the spec the reader was given) and whether the
- * reader worked without the author's context (`independent`). Two keys are
+ * reader was independent (`independent`: it worked without the author's
+ * context and its blind read took in no file closed to it). Two keys are
  * optional and say how the cold-read loop ended: `round` (the round of the
  * loop this read is of, a positive integer) and `open` (the findings the
  * read leaves open, a mapping of exactly `high` and `medium`, non-negative

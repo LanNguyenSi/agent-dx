@@ -190,7 +190,8 @@ export interface Gap {
 /**
  * The code of the gap a report carries when the cold read at the commit that
  * was judged says `independent: false`. The final lint of condition 4 judges
- * its freshness; this gap says the reader had the author's context.
+ * its freshness; this gap says the reader had the author's context, or that
+ * its blind read took in a file closed to it.
  */
 export const COLDREAD_NOT_INDEPENDENT_GAP = "cold-read-not-independent";
 
