@@ -1,10 +1,12 @@
 /**
  * The environment variable the host token is read from, the one no git child
- * process is given (`gitEnv` in `src/git/runner.ts`), and the two checks that
- * keep the token out of an output. Kept apart from the host construction so
- * the git runner can name the variable and withhold the token without
- * importing the host adapters; `src/cli-host.ts` still exports all three for
- * the verbs that build an adapter.
+ * process is given (`gitEnv` in `src/git/runner.ts`), the two checks that
+ * keep the token out of an output, and the character class that masks a text
+ * from a repository (here because {@link holdsToken} knows the masked form).
+ * Kept apart from the host construction so the git runner can name the
+ * variable and withhold the token without importing the host adapters;
+ * `src/cli-host.ts` still exports the variable name, `readToken` and
+ * `holdsToken` for the verbs that build an adapter.
  */
 export const TOKEN_VARIABLE = "GITHUB_TOKEN";
 
@@ -23,14 +25,27 @@ export function readToken(
   return (env[TOKEN_VARIABLE] ?? "").trim();
 }
 
+/** Control, format, line and paragraph separator characters: none is printed as is. */
+export const UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/** The text with every character of the class, newline and tab too, as `?`. */
+export function maskUnsafe(text: string): string {
+  return text.replace(UNSAFE_RE, "?");
+}
+
 /**
- * Whether `text` holds `token`, as it is or as a JSON text holds it. The
- * last check before anything is written or returned: an output that holds the
- * token is withheld as a whole. `""` is no token, so nothing is ever withheld
- * for it (an unset variable must not swallow every output that holds a quote).
+ * Whether `text` holds `token`: as it is, as a JSON text holds it, or as
+ * {@link maskUnsafe} leaves either of the two (both sides are compared
+ * masked, which keeps every match of the unmasked text). The one comparison
+ * with the token: a text from git is asked before it is cut or masked, and an
+ * output before it is written or returned. `""` is no token, so nothing is
+ * ever withheld for it (an unset variable must not swallow every output that
+ * holds a quote).
  */
 export function holdsToken(text: string, token: string): boolean {
   if (token === "") return false;
-  const forms = [token, JSON.stringify(token).slice(1, -1)];
-  return forms.some((form) => text.includes(form));
+  const masked = maskUnsafe(text);
+  return [token, JSON.stringify(token).slice(1, -1)].some((form) =>
+    masked.includes(maskUnsafe(form)),
+  );
 }

@@ -16,7 +16,12 @@ import {
   defaultGitTimeoutMs,
 } from "../../git/timeout.js";
 import { isRepoPath } from "../../git/repo-path.js";
-import { maskUnsafe } from "../../terminal-text.js";
+import {
+  holdsToken,
+  maskUnsafe,
+  readToken,
+  TOKEN_VARIABLE,
+} from "../../token-variable.js";
 import {
   MAX_OUTPUT_BYTES,
   ProcessFailure,
@@ -121,18 +126,28 @@ export type IgnoreVerdict =
   | { ignored: false }
   | {
       ignored: true;
-      /** The ignore file the matching rule is in, printable and capped; `null` when git named none. */
+      /** The ignore file the matching rule is in, as `shownField` gives it; `null` when git named none. */
       source: string | null;
       /** The 1-based line of the rule in `source`, or `null`. */
       line: number | null;
-      /** The matching pattern, printable and capped; `null` when git named none. */
+      /** The matching pattern, as `shownField` gives it; `null` when git named none. */
       pattern: string | null;
     };
 
 const IGNORE_TEXT_MAX = 200;
 
-/** Text from git for a message: control, format and separator characters become `?`, the length is capped. */
-function printableCapped(text: string): string {
+/** What stands for a field of an ignore rule that holds the token. */
+const IGNORE_TEXT_WITHHELD = `(withheld: it holds ${TOKEN_VARIABLE})`;
+
+/**
+ * A field of an ignore rule for a message. One that holds the token of the
+ * environment (see `holdsToken`) is replaced by fixed words, and it is asked
+ * about the text as git wrote it, before anything changes it. Otherwise
+ * control, format and separator characters become `?` and the length is
+ * capped.
+ */
+function shownField(text: string): string {
+  if (holdsToken(text, readToken(process.env))) return IGNORE_TEXT_WITHHELD;
   const clean = maskUnsafe(text);
   return clean.length > IGNORE_TEXT_MAX
     ? `${clean.slice(0, IGNORE_TEXT_MAX)}...`
@@ -163,7 +178,16 @@ export function checkIgnore(repo: string, repoPath: string): IgnoreVerdict {
       "git could not check the ignore rules",
     );
   }
-  const verbose = runGit(repo, ["check-ignore", "-v", "--", repoPath]);
+  // `core.quotePath=false`: git would write each non-ASCII byte of the source
+  // path as an octal escape, and no form of the token would be found in it.
+  const verbose = runGit(repo, [
+    "-c",
+    "core.quotePath=false",
+    "check-ignore",
+    "-v",
+    "--",
+    repoPath,
+  ]);
   const none = { ignored: true, source: null, line: null, pattern: null };
   if (verbose.status !== 0) return none;
   // `<source>:<line>:<pattern>` TAB `<path>`; the path is the one asked for,
@@ -177,9 +201,9 @@ export function checkIgnore(repo: string, repoPath: string): IgnoreVerdict {
   if (!Number.isSafeInteger(line) || line < 1) return none;
   return {
     ignored: true,
-    source: parsed[1] === "" ? null : printableCapped(parsed[1]!),
+    source: parsed[1] === "" ? null : shownField(parsed[1]!),
     line,
-    pattern: parsed[3] === "" ? null : printableCapped(parsed[3]!),
+    pattern: parsed[3] === "" ? null : shownField(parsed[3]!),
   };
 }
 

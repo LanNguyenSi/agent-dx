@@ -815,16 +815,32 @@ describe("the one line a message carries of git's stderr", () => {
     );
   });
 
-  it("a token is looked for in the line that will be shown, which is the cleaned one", () => {
-    // `?` is a character a token may hold, so a control character of the child
-    // can produce a line that holds the token where its bytes did not. That
-    // line is the one that would be shown, so the whole of it is withheld; a
-    // line that merely looks like the token is shown.
+  it("a token is looked for in the line git wrote, read as the mask leaves it", () => {
+    // `?` is a character a token may hold, and the mask writes it for a control
+    // character, so a line of the child can read as the token where its bytes
+    // did not hold it. The whole of such a line is withheld; a line that merely
+    // looks like the token is shown.
     process.env["GITHUB_TOKEN"] = "ghp_a?b";
     expect(digestReason("fatal: ghp_a\u001fb was refused\n")).toContain(
       "(no top level)",
     );
     expect(digestReason("fatal: ghp_axb was refused\n")).toContain("ghp_axb");
+  });
+
+  it("a variable that ends in a newline withholds the line that holds its token", () => {
+    process.env["GITHUB_TOKEN"] = `${TOKEN_TEXT}\n`;
+    const message = digestReason(
+      `fatal: the credential ${TOKEN_TEXT} was refused\n`,
+    );
+    expect(message).toContain("(no top level)");
+    expect(message).not.toContain(TOKEN_TEXT);
+  });
+
+  it("a token that the mask changes is looked for in the line git wrote", () => {
+    process.env["GITHUB_TOKEN"] = "madeUpTok\u200bvalue";
+    const message = digestReason("fatal: madeUpTok\u200bvalue was refused\n");
+    expect(message).toContain("(no top level)");
+    expect(message).not.toContain("madeUpTok");
   });
 
   // The same line where the runner reports the call itself as the failure: the

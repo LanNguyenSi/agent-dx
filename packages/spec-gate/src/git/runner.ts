@@ -57,7 +57,12 @@ import {
   resolveGitExecutable,
   usablePathEntries,
 } from "./resolve-git.js";
-import { holdsToken, readToken, TOKEN_VARIABLE } from "../token-variable.js";
+import {
+  holdsToken,
+  maskUnsafe,
+  readToken,
+  TOKEN_VARIABLE,
+} from "../token-variable.js";
 
 export const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
@@ -225,16 +230,6 @@ function mayHoldCredentials(line: string): boolean {
   return line.includes("://") && /[?#]/.test(line);
 }
 
-// Characters that are never shown: the C0 and C1 controls (a terminal acts on
-// both), the line and paragraph separators, and every format character of
-// Unicode (`\p{Cf}`): the zero-width marks (U+200B, the word joiner, the BOM),
-// the direction overrides and isolates (U+202A to U+202E, U+2066 to U+2069),
-// the Arabic letter mark and its like. A message is one line, and what git chose
-// to print must not format the caller's screen or hide what follows.
-const CONTROL =
-  // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|\p{Cf}/gu;
-
 /**
  * `shown` capped to {@link STDERR_LINE_MAX} characters, three of them the dots
  * that mark the cut, never leaving half of a surrogate pair: a cut in the middle
@@ -251,20 +246,22 @@ function capLine(shown: string): string {
 
 /**
  * The one line of a child's stderr a message may carry: {@link
- * firstMeaningfulLine} of it, as git wrote it. Control characters become `?`
+ * firstMeaningfulLine} of it, as git wrote it. Control, format and line or
+ * paragraph separator characters become `?` (a message is one line, and what
+ * git chose to print must not format the caller's screen or hide what follows)
  * and the result is at most {@link STDERR_LINE_MAX} characters (three of them
  * the dots that mark a cut). It is `""` when there is nothing to show, when the
  * line may hold a credential (see {@link mayHoldCredentials}), or when it holds
  * the token of the environment: such a line is withheld whole, and the token is
- * looked for before the cut, so a token that straddles the cut still withholds
- * the line. Bytes that are not UTF-8 read as replacement characters.
+ * looked for in the line as git wrote it, before the mask and the cut, so a
+ * token that masking changes or that straddles the cut still withholds the
+ * line. Bytes that are not UTF-8 read as replacement characters.
  */
 export function gitStderrLine(stderr: Buffer): string {
   const line = firstMeaningfulLine(completeLines(stderr));
   if (mayHoldCredentials(line)) return "";
-  const shown = line.replace(CONTROL, "?");
-  if (holdsToken(shown, readToken(process.env))) return "";
-  return capLine(shown);
+  if (holdsToken(line, readToken(process.env))) return "";
+  return capLine(maskUnsafe(line));
 }
 
 /**
