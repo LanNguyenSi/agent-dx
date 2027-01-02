@@ -1186,6 +1186,7 @@ describe("the cold-reader duties", () => {
     "Of a spec directory (`specs/<id>/`) the cold-reader opens only `spec.md`, `testplan.yaml`, `bindings.yaml`, `questions.json`, `triage.json` and `source/`, and in the delta step also `review/coldread.md` and `review/history/coldread.r<n>.md`.",
     "Every other file of a spec directory is closed to it, `acks.yaml`, `evidence/` and `bindings.log` among them, also in the directory of another spec; a source directory that shares a name with one of these, such as `src/evidence/`, is not closed.",
     "In the delta step of a probe run, and only there, it opens `review/coldread.probe.md` and `review/history/coldread.probe.r<n>.md` in place of those two.",
+    "A probe run passes the flag `--probe-commands <file>` to `digest` and to `lint`, which then read the command set from that file of the work tree instead of from `.spec-gate/commands.yaml` at `commands_ref`.",
     "A recursive search or glob over the spec directory or the repository counts as opening every file it takes in, also when it prints nothing from it.",
     "Such a search leaves out every closed file, `review/`, `discovery.md` and `drafts/` of a spec directory among them.",
     "In a blind read `spec-gate lint` and `spec-gate status` are not run: both read `review/coldread.md` and `acks.yaml` and report from them.",
@@ -1201,6 +1202,29 @@ describe("the cold-reader duties", () => {
     ]) {
       expect(text.replace(/\s+/g, " ")).toContain(sentence);
     }
+  });
+
+  it("step [6] names the probe cold read, its archive name and the flag on digest and the final lint, and the role names it on digest", () => {
+    const step = (
+      read(SKILL)
+        .split(/^### /m)
+        .find((p) => p.startsWith("[6]")) ?? ""
+    ).replace(/\s+/g, " ");
+    expect(step).toContain(
+      "In a probe run `spec-gate coldread archive --probe` moves `review/coldread.probe.md` to `review/history/coldread.probe.r<n>.md`.",
+    );
+    expect(step).toContain(
+      "In a probe run the main agent saves it as `<spec-dir>/review/coldread.probe.md` instead.",
+    );
+    expect(step).toContain(
+      "A probe run passes `--probe-commands <file>` to this `digest` call.",
+    );
+    expect(step).toContain(
+      "A probe run passes `--probe-commands <file>` to this final lint as well.",
+    );
+    expect(read(roleFile("cold-reader")).replace(/\s+/g, " ")).toContain(
+      "A probe run passes `--probe-commands <file>` to this call.",
+    );
   });
 
   it("the formats doc names a blind read that took in a closed file beside the author's context", () => {
