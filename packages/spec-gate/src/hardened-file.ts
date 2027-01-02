@@ -15,7 +15,11 @@
  * looked at before the open, so a link put in place between the two is
  * followed. `O_NONBLOCK` keeps a FIFO from blocking the open. Being a regular
  * file and being at most the given size are decided on the descriptor, before
- * any byte is read, and the bytes are read through that same descriptor.
+ * any byte is read, and the bytes are read through that same descriptor. A
+ * caller that has to tell whether a name still leads to the file that was
+ * read passes a function that is given the device and inode numbers of the
+ * descriptor while it is still open: an open file keeps its inode number, a
+ * closed and unlinked one may hand it to the next file created.
  * The reader never throws: every outcome is returned, and each caller
  * names it in its own error code and message.
  */
@@ -23,6 +27,12 @@ import fs from "node:fs";
 
 /** The cap of every reader of the files of a spec directory (over 1 MiB of characters, up to 3 bytes each). */
 export const MAX_SPEC_FILE_BYTES = 4 * 1024 * 1024;
+
+/** Which file a descriptor or a name leads to. Bigint, so that no number is rounded. */
+export interface FileIdentity {
+  dev: bigint;
+  ino: bigint;
+}
 
 /**
  * `missing`: no file at the name. `not-regular`: a link at the name, or a
@@ -62,8 +72,15 @@ function refusedByStat(stat: fs.Stats, maxBytes: number): HardenedRead | null {
 /**
  * The bytes of `file`: at most `maxBytes`, a regular file at the name
  * itself, never read through a link at that name. See the header.
+ * `whileOpen` runs after a successful read, before the descriptor is closed.
+ * What it throws is returned as `unreadable`, and the descriptor is closed.
  */
-export function readHardenedFile(file: string, maxBytes: number): HardenedRead {
+export function readHardenedFile(
+  file: string,
+  maxBytes: number,
+  // eslint-disable-next-line no-unused-vars
+  whileOpen?: (identity: FileIdentity) => void,
+): HardenedRead {
   // Undefined where the platform has no such flag, whatever the types say.
   const noFollow = (fs.constants.O_NOFOLLOW as number | undefined) ?? 0;
   if (noFollow === 0) {
@@ -103,6 +120,10 @@ export function readHardenedFile(file: string, maxBytes: number): HardenedRead {
       const n = fs.readSync(fd, bytes, filled, bytes.length - filled, null);
       if (n === 0) break;
       filled += n;
+    }
+    if (whileOpen !== undefined) {
+      const { dev, ino } = fs.fstatSync(fd, { bigint: true });
+      whileOpen({ dev, ino });
     }
     return { ok: true, bytes: bytes.subarray(0, filled) };
   } catch (err) {

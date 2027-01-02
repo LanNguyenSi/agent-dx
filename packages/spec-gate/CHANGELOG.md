@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `answer` command in the translator role and in the open-questions comment
   draft carries `--channel` and `--author`, and the help of `answer` says that
   `--accept-recommended` takes no text.
+- `intake file` records as `origin` the path of the file it read, taken while
+  that file is still open. A source name or a directory above it that is swapped,
+  for a link for one, no longer puts the other place into `meta.json`: swapped
+  during the read it gives the file name given, swapped later it changes
+  nothing. A `..` after a linked directory in the path given is followed as the
+  open follows it.
 
 ## [0.13.0] - 2027-01-01
 

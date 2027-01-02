@@ -930,6 +930,8 @@ const originCases: {
   what: string;
   id: string;
   origin: string;
+  /** Set where the case holds on one platform's file system only. */
+  only?: NodeJS.Platform;
   // eslint-disable-next-line no-unused-vars
   run: (fx: Fixture) => Promise<{ args: string[]; cwd: string }>;
 }[] = [
@@ -1035,6 +1037,37 @@ const originCases: {
     },
   },
   {
+    // The default macOS volume finds a name in any letter case.
+    what: "a name typed in another letter case than the file's",
+    id: "sg-origin-case",
+    origin: "docs/ticket.txt",
+    only: "darwin",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "docs"));
+      fs.writeFileSync(path.join(fx.repo, "docs", "ticket.txt"), TICKET);
+      return {
+        args: ["DOCS/Ticket.TXT", "--id", "sg-origin-case"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
+    // The open follows `lk` and climbs from `inner/deep`.
+    what: "a climb after a linked directory, from the place the link leads to",
+    id: "sg-origin-link-climb",
+    origin: "inner/ticket.txt",
+    run: async (fx) => {
+      fs.mkdirSync(path.join(fx.repo, "inner", "deep"), { recursive: true });
+      fs.mkdirSync(path.join(fx.repo, "docs"));
+      fs.writeFileSync(path.join(fx.repo, "inner", "ticket.txt"), TICKET);
+      fs.symlinkSync("../inner/deep", path.join(fx.repo, "docs", "lk"), "dir");
+      return {
+        args: ["docs/lk/../ticket.txt", "--id", "sg-origin-link-climb"],
+        cwd: fx.repo,
+      };
+    },
+  },
+  {
     what: "the repository itself reached through a linked directory",
     id: "sg-origin-linked-repo",
     origin: "docs/ticket.txt",
@@ -1057,7 +1090,8 @@ const originCases: {
   },
 ];
 for (const c of originCases) {
-  it(`origin of intake file: ${c.what}`, async () => {
+  const skipped = c.only !== undefined && c.only !== process.platform;
+  it.skipIf(skipped)(`origin of intake file: ${c.what}`, async () => {
     const fx = await makeFixture();
     const { args, cwd } = await c.run(fx);
     const run = await runCli(["intake", "file", ...args], cwd);
@@ -2725,38 +2759,144 @@ it("an attachment that reports a small size is still stopped at the limit", asyn
   expect(fs.existsSync(path.join(fx.repo, "specs"))).toBe(false);
 });
 
-// The name is swapped right after the open of it, so everything that is read
-// or checked has to come from the descriptor that open returned.
+// A name is swapped right after the open of the source or of the attachment,
+// so everything that is read or checked has to come from the descriptor that
+// open returned, and `origin` never names what was put in its place. The last
+// two rows are about the comparison behind `origin`: it is made before the
+// source is closed (afterwards the inode number may belong to another file,
+// as it does at once on some Linux file systems), and it compares the device
+// as well as the inode number.
 it.each([
-  ["source becomes a link", "ticket.txt", "link"],
-  ["attachment becomes a link", "shot.png", "link"],
-  ["attachment becomes a directory", "shot.png", "directory"],
+  [
+    "the source becomes a link after the open",
+    "ticket.txt",
+    "ticket.txt",
+    "link",
+    "ticket.txt",
+  ],
+  [
+    "the source becomes a link to where it was moved after the open",
+    "ticket.txt",
+    "ticket.txt",
+    "link-back",
+    "ticket.txt",
+  ],
+  [
+    "a directory above the source becomes a link after the open",
+    "docs/ticket.txt",
+    "docs",
+    "directory-link",
+    "ticket.txt",
+  ],
+  [
+    "the attachment becomes a link after the open",
+    "ticket.txt",
+    "shot.png",
+    "link",
+    "ticket.txt",
+  ],
+  [
+    "the attachment becomes a directory after the open",
+    "ticket.txt",
+    "shot.png",
+    "directory",
+    "ticket.txt",
+  ],
+  [
+    "the source is removed and its directory swapped after the close",
+    "docs/ticket.txt",
+    "docs",
+    "replaced-after-close",
+    "docs/ticket.txt",
+  ],
+  [
+    "the resolved path is on another device with the same inode number",
+    "docs/ticket.txt",
+    "docs",
+    "other-device",
+    "ticket.txt",
+  ],
 ])(
-  "a %s after the open: what was opened is recorded",
-  async (_label, swapped, becomes) => {
+  "%s: what was opened is recorded",
+  async (_label, source, swapped, becomes, origin) => {
     const fx = await makeFixture();
-    writeTicket(fx.repo);
+    for (const dir of ["docs", "elsewhere"]) {
+      fs.mkdirSync(path.join(fx.repo, dir));
+    }
+    fs.writeFileSync(path.join(fx.repo, source), TICKET);
+    // Where the source is removed, this file is made only afterwards, so that
+    // it can get the freed inode number.
+    const elsewhere = path.join(fx.repo, "elsewhere", "ticket.txt");
+    if (becomes !== "replaced-after-close") {
+      fs.writeFileSync(elsewhere, "other\n");
+    }
     const attached = Buffer.from("the attachment that was opened\n");
     fs.writeFileSync(path.join(fx.repo, "shot.png"), attached);
     fs.writeFileSync(path.join(fx.repo, "other"), "something else\n");
     const name = path.join(fx.repo, swapped);
-    const real = fs.openSync;
+    const opened = path.join(
+      fx.repo,
+      swapped === "shot.png" ? swapped : source,
+    );
+    const sourceFile = fs.statSync(path.join(fx.repo, source), {
+      bigint: true,
+    });
+    const realOpen = fs.openSync;
+    const realClose = fs.closeSync;
+    const realLstat = fs.lstatSync;
     let swaps = 0;
-    const spy = vi.spyOn(fs, "openSync").mockImplementation(((
-      ...args: Parameters<typeof fs.openSync>
-    ) => {
-      const fd = real(...args);
-      if (args[0] === name && swaps === 0) {
-        swaps += 1;
-        fs.renameSync(name, `${name}.opened`);
-        if (becomes === "link") fs.symlinkSync("other", name);
-        else fs.mkdirSync(name);
+    let sourceOpens = 0;
+    let sourceFd: number | undefined;
+    const swap = (): void => {
+      swaps += 1;
+      if (becomes === "replaced-after-close") {
+        fs.rmSync(path.join(fx.repo, source));
+        fs.writeFileSync(elsewhere, "other\n");
       }
-      return fd;
-    }) as typeof fs.openSync);
+      fs.renameSync(name, `${name}.opened`);
+      if (becomes === "link") fs.symlinkSync("other", name);
+      else if (becomes === "link-back") {
+        fs.symlinkSync(`${swapped}.opened`, name);
+      } else if (becomes === "directory") fs.mkdirSync(name);
+      else fs.symlinkSync("elsewhere", name);
+    };
+    const spies = [
+      vi.spyOn(fs, "openSync").mockImplementation(((
+        ...args: Parameters<typeof fs.openSync>
+      ) => {
+        const fd = realOpen(...args);
+        // Counted by the file behind the descriptor, whatever name led to it.
+        const file = fs.fstatSync(fd, { bigint: true });
+        if (file.dev === sourceFile.dev && file.ino === sourceFile.ino) {
+          sourceOpens += 1;
+        }
+        if (args[0] === path.join(fx.repo, source)) sourceFd ??= fd;
+        const atOpen =
+          becomes !== "replaced-after-close" && becomes !== "other-device";
+        if (atOpen && args[0] === opened && swaps === 0) swap();
+        return fd;
+      }) as typeof fs.openSync),
+      vi.spyOn(fs, "closeSync").mockImplementation((fd: number) => {
+        realClose(fd);
+        const due = becomes === "replaced-after-close" && fd === sourceFd;
+        if (due && swaps === 0) swap();
+      }),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((
+        file: string,
+        options?: { bigint?: boolean },
+      ) => {
+        const stat = realLstat(file, options);
+        // Only the comparison behind `origin` asks for bigint numbers.
+        if (becomes === "other-device" && options?.bigint === true) {
+          swaps += 1;
+          (stat as fs.BigIntStats).dev += 1n;
+        }
+        return stat;
+      }) as typeof fs.lstatSync),
+    ];
     try {
       await intakeFile({
-        sourcePath: path.join(fx.repo, "ticket.txt"),
+        sourcePath: path.join(fx.repo, source),
         id: "sg-swap",
         repo: fx.repo,
         remote: "origin",
@@ -2765,9 +2905,11 @@ it.each([
         check: false,
       });
     } finally {
-      spy.mockRestore();
+      for (const spy of spies) spy.mockRestore();
     }
     expect(swaps).toBe(1);
+    expect(sourceOpens).toBe(1);
+    expect(readMeta(fx.repo, "sg-swap").origin).toBe(origin);
     expect(
       fs.readFileSync(
         path.join(fx.repo, "specs", "sg-swap", "source", "ticket.md"),
