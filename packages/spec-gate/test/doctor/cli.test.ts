@@ -445,7 +445,7 @@ describe("spec-gate doctor: bindings_log", { timeout: 60_000 }, () => {
     expect(why).toContain("a rule that matches only particular spec names");
   });
 
-  it("a token with a format character, masked in the ignore pattern, is withheld", async () => {
+  it("a token with a format character in the ignore pattern: the field is withheld, the run reports", async () => {
     const token = "ghp_abcDEF123\u200b";
     const r = await repo(
       readyFiles({ ".gitignore": `specs/*/bindings.lo[g${token}]\n` }),
@@ -453,9 +453,11 @@ describe("spec-gate doctor: bindings_log", { timeout: 60_000 }, () => {
     const run = await doctor(["--repo", r.dir, "--default-ref", REMOTE_MAIN], {
       GITHUB_TOKEN: token,
     });
-    expect([run.code, run.stdout]).toEqual([2, ""]);
-    expect(run.stderr).toContain("withheld");
-    expect(run.stderr).not.toContain("ghp_abcDEF123");
+    expect(state(reportOf(run), "bindings_log")).toBe("not-met");
+    expect(reason(reportOf(run), "bindings_log")).toContain(
+      ".gitignore:1 (pattern (withheld: it holds GITHUB_TOKEN))",
+    );
+    expect(run.stdout + run.stderr).not.toContain("ghp_abcDEF123");
   });
 
   it("a gitignore rule that would ignore a new log: not-met, naming the file, line and pattern", async () => {

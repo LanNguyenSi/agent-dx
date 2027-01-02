@@ -116,7 +116,9 @@ never shown; it can be the output of another program. The line is taken from
 the complete lines in the first 8 KiB of stderr, at most 400 characters of it
 are shown (three dots mark a cut), and control characters and format marks
 become `?`. It is shown as git wrote it or not at all: it is withheld whole
-when it holds `GITHUB_TOKEN`, an `@` (one `git@` that is the user of an ssh
+when it holds `GITHUB_TOKEN` (as it is, as a JSON text holds it, or with
+control characters and format marks read as `?`; asked about the line as git
+wrote it, before the mask and the cut), an `@` (one `git@` that is the user of an ssh
 remote, in a line with no other URL, does not count), or `://` together with a
 `?` or a `#`. With no line to show, the message says what it said before.
 
@@ -155,6 +157,20 @@ rules are fixed text per code, and the reads of the lint do not ask for stderr
 at all, which keeps a git that writes a great deal of it from failing a read
 that succeeds today. The digest reports a corrupt commit object in the words of
 a commit that is not there, without a reason.
+
+### What a message says about an ignore rule
+
+`doctor`, `propose` and the `bindings-log` rule of `lint` name the ignore file,
+the line and the pattern of the rule that would leave `bindings.log` out, as
+`git check-ignore -v` reports them. The ignore file is read with
+`core.quotePath=false`, so a non-ASCII path is shown as it is and not as octal
+escapes; git still quotes a path that holds a control character, a double
+quote or a backslash. The path and the pattern are each checked for
+`GITHUB_TOKEN`, in the same forms as above, before anything changes them. A
+field that holds it is replaced by `(withheld: it holds GITHUB_TOKEN)`.
+Otherwise control characters and format marks become `?` and the field is cut
+after 200 characters (three dots mark the cut). An empty or unset token
+withholds nothing.
 
 ## Integration branch other than main
 

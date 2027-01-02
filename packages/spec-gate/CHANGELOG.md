@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The line of git's stderr that a message carries, and the path and pattern of
+  an ignore rule, are searched for `GITHUB_TOKEN` before they are cut or
+  masked, in its plain, JSON-escaped and masked form. In `doctor`, `propose`
+  and the `bindings-log` rule of `lint`, an ignore file path or pattern that
+  holds the token is shown as `(withheld: it holds GITHUB_TOKEN)`, so `doctor`
+  now reports where it withheld the whole run before. A token that straddled
+  the 200 character cut of these fields, or that sat in a non-ASCII ignore file
+  path, could be printed in part. The ignore file path is read without git's
+  octal quoting, so a non-ASCII path is shown as it is. A line of git's stderr
+  that holds a token the mask changes is withheld.
+
 ### Fixed
 
 - The cold-reader role, step [6] of the skill and the roles doc let the delta

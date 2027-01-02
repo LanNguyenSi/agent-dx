@@ -1270,10 +1270,11 @@ The token is not printed:
   verb name is not printed either. Before the verb name the program handles
   the argument and repeats it on stderr (see "Exit codes"): a token put
   there by mistake is printed;
-- before anything is written, both outputs are searched for the token, as it
-  is and as a JSON text holds it: the token that is sent, with the whitespace
-  around it dropped. An output that holds it is withheld as a whole and the
-  verb exits 2;
+- before anything is written, both outputs and the report behind them are
+  searched for the token, as it is, as a JSON text holds it, and with control
+  characters and format marks read as `?` in both: the token that is sent, with
+  the whitespace around it dropped. An output that holds it is withheld as a
+  whole and the verb exits 2;
 - no `git` process of spec-gate gets `GITHUB_TOKEN` in its environment, on
   any path that starts git (the reads of the lint and the digest, and the
   fetch of intake). A credential helper or a hook that git starts cannot read
